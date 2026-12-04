@@ -1,0 +1,12 @@
+send:
+  fields:
+    device:
+      required: true
+      example: "f7b1cbed3a7f4a59af0c59ce5789f93d"
+      selector:
+        text:
+    command:
+      required: true
+      example: "dfcbdcf664a94b6191f179954727ea2b"
+      selector:
+        text:

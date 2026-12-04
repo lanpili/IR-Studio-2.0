@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "设置 IR Studio 2.0",
+        "description": "通过 Home Assistant 的 MQTT Broker 发现 Zigbee2MQTT 红外设备。"
+      }
+    },
+    "abort": {
+      "already_configured": "IR Studio 2.0 已配置。",
+      "mqtt_required": "请先配置 Home Assistant MQTT。"
+    }
+  },
+  "services": {
+    "send": {
+      "name": "发送红外指令",
+      "description": "通过指定发射器发送已保存的指令。",
+      "fields": {
+        "device": {
+          "name": "发射器 ID",
+          "description": "IR Studio 面板或自动化配置中使用的稳定设备 ID。"
+        },
+        "command": {
+          "name": "指令 ID",
+          "description": "导出的共享指令库中已保存指令的 ID。"
+        }
+      }
+    }
+  }
+}

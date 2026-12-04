@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "IR Studio 2.0 のセットアップ",
+        "description": "Home Assistant の MQTT ブローカーから Zigbee2MQTT の赤外線デバイスを検出します。"
+      }
+    },
+    "abort": {
+      "already_configured": "IR Studio 2.0 はすでに設定されています。",
+      "mqtt_required": "先に Home Assistant の MQTT を設定してください。"
+    }
+  },
+  "services": {
+    "send": {
+      "name": "赤外線コマンドを送信",
+      "description": "指定した送信機から保存済みのコマンドを送信します。",
+      "fields": {
+        "device": {
+          "name": "送信機 ID",
+          "description": "IR Studio パネルやオートメーション設定で使う固定デバイス ID。"
+        },
+        "command": {
+          "name": "コマンド ID",
+          "description": "エクスポート済み共有ライブラリのコマンド ID。"
+        }
+      }
+    }
+  }
+}

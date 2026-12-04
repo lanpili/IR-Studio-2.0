@@ -1,0 +1,30 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up IR Studio 2.0",
+        "description": "Discover Zigbee2MQTT infrared devices using Home Assistant’s MQTT broker."
+      }
+    },
+    "abort": {
+      "already_configured": "IR Studio 2.0 is already configured.",
+      "mqtt_required": "Set up Home Assistant MQTT first."
+    }
+  },
+  "services": {
+    "send": {
+      "name": "Send IR command",
+      "description": "Send a saved command through the selected transmitter.",
+      "fields": {
+        "device": {
+          "name": "Transmitter ID",
+          "description": "Stable device ID from the IR Studio panel or automation configuration."
+        },
+        "command": {
+          "name": "Command ID",
+          "description": "The saved command ID from the exported shared library."
+        }
+      }
+    }
+  }
+}
