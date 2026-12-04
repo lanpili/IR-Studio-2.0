@@ -1,8 +1,5 @@
-# SmartIR bundled data
+# Catalog sources
 
-`1000.json` is the unmodified SmartIR Broadlink climate profile for the Toyotomi
-AKIRA GAN/GAG-A128 VL, from SmartIR commit
-`3dca407e3c475b57c02c08b97ae521a4ef0bbf43`. The SmartIR MIT license and copyright
-notice are reproduced in `LICENSE-SmartIR`.
-
-[Source profile](https://github.com/smartHomeHub/SmartIR/blob/3dca407e3c475b57c02c08b97ae521a4ef0bbf43/codes/climate/1000.json)
+- `1000.json` is the unmodified SmartIR Broadlink profile for the Toyotomi AKIRA GAN/GAG-A128 VL, from SmartIR commit `3dca407e3c475b57c02c08b97ae521a4ef0bbf43`. The SmartIR MIT license and copyright notice are reproduced in `LICENSE-SmartIR`. [Source profile](https://github.com/smartHomeHub/SmartIR/blob/3dca407e3c475b57c02c08b97ae521a4ef0bbf43/codes/climate/1000.json)
+- `profiles.json` and `matches.json.gz` are generated metadata and signal fingerprints from the SmartIR revision above and a vetted subset of Flipper-IRDB at `d126fb1b6f1e114c52b4a8c19839ea65e3a9c24d`. Flipper submissions predating `2319685f2cbf0cd3f809609622cade14d24fb819` are excluded by path and known blob content. The CC0 1.0 notice is in `LICENSE-Flipper-IRDB`. [Flipper upstream](https://github.com/Lucaslhm/Flipper-IRDB)
+- Home Assistant's installed `infrared-protocols` package provides the protocol encoders and decoders used in matching and format conversion. [License](https://github.com/home-assistant-libs/infrared-protocols/blob/main/LICENSE)

@@ -1,26 +1,50 @@
 import { translate } from "./i18n.js";
 
 const domain = "ir_studio_v2";
+const pages = ["overview", "devices", "library", "catalogs", "virtual", "settings"];
+const kinds = ["climate", "cover", "fan", "light", "media_player", "switch", "button", "remote", "custom"];
+const standard = {
+  cover: ["open", "close", "stop"], fan: ["on", "off", "oscillate_on", "oscillate_off"],
+  light: ["on", "off"], switch: ["on", "off"],
+  media_player: ["on", "off", "mute", "volume_up", "volume_down", "play", "pause", "stop", "next", "previous"],
+  remote: ["on", "off"],
+};
+const required = { cover: ["open", "close"], fan: ["on", "off"], light: ["on", "off"], switch: ["on", "off"] };
+const catalogKinds = ["climate", "general", "tv", "fan", "projector", "audio", "light", "cover", "set_top_box", "other"];
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[character]);
+const toData = (form) => Object.fromEntries(new FormData(form));
 
 class IRStudioPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this.page = "overview";
     this.snapshot = null;
-    this.selected = "";
-    this.pending = false;
+    this.catalogResults = null;
+    this.folded = new Set();
     this.root.addEventListener("click", (event) => this.click(event));
     this.root.addEventListener("input", (event) => {
-      if (event.target.id === "search") this.renderCommands();
+      if (event.target.id === "search") this.renderLibrary();
     });
     this.root.addEventListener("change", (event) => {
       if (event.target.id === "file") this.upload(event.target);
-      if (event.target.name === "kind" && this.snapshot) this.renderVirtual();
+      if (event.target.id === "quick-emitter") this.renderLibrary();
+      if (event.target.name === "emitter" && this.learning?.mode === "match" && this.learning.results.length) {
+        this.renderMatches();
+      }
+      if (event.target.name === "kind" && event.target.form?.id === "virtual-wizard") {
+        this.virtualOptions(event.target.form);
+      }
     });
     this.root.addEventListener("submit", (event) => this.submit(event));
+    this.root.addEventListener("toggle", (event) => {
+      if (!(event.target instanceof HTMLDetailsElement) || !event.target.dataset.group) return;
+      const group = event.target.dataset.group;
+      if (event.target.open) this.folded.delete(group);
+      else this.folded.add(group);
+    }, true);
   }
 
   set hass(value) {
@@ -34,12 +58,17 @@ class IRStudioPanel extends HTMLElement {
     this.connect();
   }
 
+  get root() { return this.shadowRoot; }
+  q(selector) { return this.root.querySelector(selector); }
+  t(key) { return translate(this.language, key); }
+
   connectedCallback() { this.connect(); }
 
   disconnectedCallback() {
     this.connectionKey = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    clearInterval(this.clock);
   }
 
   async connect() {
@@ -61,93 +90,62 @@ class IRStudioPanel extends HTMLElement {
     }
   }
 
-  t(key) { return translate(this.language, key); }
-  get root() { return this.shadowRoot; }
-  get device() { return this.snapshot?.devices.find(({ id }) => id === this.selected); }
-  get canSend() { return this.device?.available && this.device.send && !this.device.excluded; }
+  button(action, label, id = "", className = "", disabled = false) {
+    return `<button type="button" data-action="${action}" data-id="${escape(id)}" class="${className}" ${disabled ? "disabled" : ""}>${escape(this.t(label))}</button>`;
+  }
 
   build() {
     const t = (key) => this.t(key);
+    const b = (...args) => this.button(...args);
     this.root.innerHTML = `
       <link rel="stylesheet" href="/ir_studio_v2_assets/panel.css">
-      <header><h1>IR Studio 2.0</h1></header>
+      <header class="studio-header"><div class="inner">
+        <div class="heading"><h1>IR Studio 2.0</h1><span class="muted" id="broker">${t("loading")}</span></div>
+        <nav aria-label="IR Studio">${pages.map((page) => b("page", page, page)).join("")}</nav>
+      </div></header>
       <main>
-        <div class="bar">
-          <span id="broker" class="muted">${t("loading")}</span>
-          <div class="actions"><a href="/config/integrations">${t("setup")}</a>
-            <button data-action="refresh">${t("refresh")}</button></div>
-        </div>
-        <p id="notice" role="status" aria-live="polite"></p>
-        <div class="grid">
-          <div class="stack">
-            <section class="card">
-              <h2>${t("devices")}</h2><div id="devices"></div>
-              <p class="muted">${t("manageHint")}</p>
-              <details id="device-identity" hidden>
-                <summary>${t("deviceId")}</summary><code></code>
-              </details>
-              <div id="learning" hidden>
-                <p id="learn-status" role="status"></p>
-                <div class="actions">
-                  <button data-action="learn" class="primary">${t("learn")}</button>
-                  <button data-action="cancel_learning">${t("cancel")}</button>
-                </div>
-                <form id="save-form" hidden>
-                  <div class="fields">
-                    <label>${t("name")}<input name="name" maxlength="100" required></label>
-                    <label>${t("group")}<input name="group" maxlength="100" required value="${t("defaultGroup")}"></label>
-                  </div>
-                  <div><button class="primary">${t("save")}</button></div>
-                </form>
-              </div>
-            </section>
-            <section class="card">
-              <h2>${t("catalogs")}</h2><div id="catalogs"></div>
-            </section>
+        <p id="notice" role="status" aria-live="polite" hidden></p>
+        <section data-page="overview" hidden><div class="overview-grid" id="overview"></div></section>
+        <section data-page="devices" hidden>
+          <div class="heading"><h2>${t("devices")}</h2>${b("refresh", "refresh")}</div>
+          <div class="card" id="devices"></div>
+        </section>
+        <section data-page="library" hidden>
+          <div class="heading"><h2>${t("library")}</h2>
+            <div class="actions">${b("new_group", "newGroup", "", "primary")}${b("import", "importFile")}${b("export", "export")}</div>
           </div>
-          <div class="stack">
-            <section class="card">
-              <div class="heading">
-                <h2>${t("library")}</h2>
-                <div class="actions">
-                  <button data-action="import">${t("import")}</button>
-                  <button data-action="export">${t("export")}</button>
-                  <input id="file" type="file" accept=".json,application/json" hidden>
-                </div>
-              </div>
-              <p class="muted"><small>${t("importHint")}</small></p>
-              <input id="search" type="search" aria-label="${t("search")}" placeholder="${t("search")}">
-              <p id="selected" class="muted"></p><div id="commands"></div>
-            </section>
-            <section class="card">
-              <h2>${t("virtual")}</h2>
-              <div id="virtual"></div>
-              <form id="virtual-form">
-                <div class="fields">
-                  <label>${t("name")}<input name="name" maxlength="100" required></label>
-                  <label>${t("type")}<select name="kind">
-                    <option value="climate">${t("climate")}</option><option value="cover">${t("cover")}</option>
-                  </select></label>
-                </div>
-                <div id="climate-fields"><label>${t("profile")}<select name="catalog"></select></label></div>
-                <div id="cover-fields" class="fields">
-                  <label>${t("open")}<select name="open"></select></label>
-                  <label>${t("close")}<select name="close"></select></label>
-                  <label>${t("stop")}<select name="stop"></select></label>
-                </div>
-                <div><button class="primary" id="create">${t("create")}</button></div>
-              </form>
-            </section>
+          <div class="fields filters">
+            <label>${t("search")}<input id="search" type="search" placeholder="${t("search")}"></label>
+            <label>${t("emitter")}<select id="quick-emitter"></select></label>
           </div>
-        </div>
+          <div class="stack" id="commands"></div>
+        </section>
+        <section data-page="catalogs" hidden>
+          <div class="heading"><h2>${t("catalogs")}</h2><div class="actions">
+            ${b("match", "matchAC", "climate", "primary")}${b("match", "matchGeneral", "general")}${b("import", "importFile")}
+          </div></div>
+          <form id="catalog-search" class="fields filters">
+            <label>${t("catalogSearch")}<input name="query" type="search" maxlength="200" placeholder="${t("catalogSearch")}"></label>
+            <label>${t("type")}<select name="kind"><option value="">${t("allTypes")}</option>
+              ${catalogKinds.map((kind) => `<option value="${kind}">${t(kind)}</option>`).join("")}
+            </select></label>
+            <div><button type="submit">${t("searchButton")}</button></div>
+          </form>
+          <div class="card" id="catalog-results"></div>
+          <h3>${t("downloaded")}</h3><div class="card" id="catalogs"></div>
+        </section>
+        <section data-page="virtual" hidden>
+          <div class="heading"><h2>${t("virtual")}</h2>${b("virtual", "create", "", "primary")}</div>
+          <div class="card" id="virtual"></div>
+        </section>
+        <section data-page="settings" hidden>
+          <h2>${t("settings")}</h2>
+          <div class="card actions"><a href="/config/integrations">${t("setup")}</a>${b("import", "importFile")}${b("export", "export")}</div>
+        </section>
+        <input id="file" type="file" accept=".json,.ir,application/json" hidden>
       </main>
-      <dialog id="edit-dialog">
-        <form id="edit-form">
-          <label>${t("name")}<input required maxlength="100" name="name"></label>
-          <label>${t("group")}<input required maxlength="100" name="group"></label>
-          <div class="actions"><button class="primary">${t("save")}</button><button type="button" data-action="close_dialog">${t("cancel")}</button></div>
-        </form>
-      </dialog>`;
+      <dialog id="dialog"></dialog>`;
+    this.q("#dialog").addEventListener("close", () => this.closeDialog());
   }
 
   async refresh() {
@@ -158,10 +156,6 @@ class IRStudioPanel extends HTMLElement {
     this.refreshing = true;
     try {
       this.snapshot = await this.client.callWS({ type: domain + "/state" });
-      const active = this.snapshot.devices.filter(({ excluded }) => !excluded);
-      if (!active.some(({ id }) => id === this.selected)) {
-        this.selected = (active.find(({ available, send }) => available && send) || active[0])?.id || "";
-      }
       this.render();
     } catch (error) {
       this.notice(error.message, true);
@@ -175,155 +169,549 @@ class IRStudioPanel extends HTMLElement {
   }
 
   update(selector, html) {
-    const node = this.root.querySelector(selector);
-    if (node.renderedMarkup !== html) {
+    const node = this.q(selector);
+    if (node && node.renderedMarkup !== html) {
       node.innerHTML = html;
       node.renderedMarkup = html;
     }
   }
 
-  render() {
-    if (!this.snapshot) return;
-    const { devices, connected, networks, catalogs } = this.snapshot;
-    const t = (key) => this.t(key);
-    const selected = this.device;
-    this.root.querySelector("#broker").textContent =
-      `${t(connected ? "mqttOnline" : "mqttOffline")} · ${t("networks")} ${Object.keys(networks).length}`;
-    this.update("#devices", devices.length ? devices.map((device) => {
-      const title = `<strong>${escape(device.name)}</strong>
-        <small>${escape(device.network)} · ${escape(device.model || device.address)}</small>`;
-      if (device.excluded) {
-        return `<div class="row"><div>${title}<small>${t("removed")}</small></div>
-          <button data-action="readd" data-id="${device.id}" ${device.present ? "" : "disabled"}>${t("readd")}</button></div>`;
-      }
-      return `<button class="device" data-action="select" data-id="${device.id}" aria-pressed="${device.id === this.selected}">
-        ${title}<small class="status ${device.available ? "online" : ""}">${t(device.available ? "online" : "offline")}</small></button>`;
-    }).join("") : `<p class="muted">${t("noDevices")}</p>`);
-    const identity = this.root.querySelector("#device-identity");
-    identity.hidden = !selected;
-    identity.querySelector("code").textContent = selected?.id || "";
-    this.root.querySelector("#learning").hidden = !selected?.learn;
-    this.root.querySelector("#learn-status").textContent = selected?.learning ? t("waiting")
-      : selected?.learned ? t("learned") : selected?.timed_out ? t("timedOut") : "";
-    this.root.querySelector('[data-action="learn"]').disabled = !selected?.available || selected.learning;
-    this.root.querySelector('[data-action="cancel_learning"]').hidden = !selected?.learning;
-    this.root.querySelector("#save-form").hidden = !selected?.learned || !selected.available;
-    this.root.querySelector("#selected").textContent = this.canSend
-      ? `${t("selected")} · ${selected.name}` : t("unavailable");
-    this.update("#catalogs", catalogs.map(({ id, name }) =>
-      `<div class="row"><div>${escape(name)}</div>${id === "smartir-1000"
-        ? `<small>${t("builtIn")}</small>`
-        : `<button data-action="delete_catalog" data-id="${id}" class="danger">${t("remove")}</button>`}</div>`).join(""));
-    this.renderCommands();
-    this.renderVirtual();
+  selectable(capability) {
+    return (this.snapshot?.devices || []).filter((device) => !device.excluded && device[capability] && device.present)
+      .sort((a, b) => Number(b.available) - Number(a.available) || a.name.localeCompare(b.name));
   }
 
-  renderCommands() {
+  deviceOptions(capability, selected = "") {
+    const devices = this.selectable(capability);
+    return this.options(devices.map((device) => ({
+      id: device.id,
+      name: `${device.name} · ${device.network}${device.available ? "" : ` · ${this.t("offline")}`}`,
+    })).concat(selected && !devices.some(({ id }) => id === selected) ? [{ id: selected, name: this.t("offline") }] : []), selected);
+  }
+
+  options(items, selected = "") {
+    return `<option value="">${this.t("choose")}</option>${items.map(({ id, name }) =>
+      `<option value="${escape(id)}"${id === selected ? " selected" : ""}>${escape(name)}</option>`).join("")}`;
+  }
+
+  render() {
     if (!this.snapshot) return;
-    const commands = this.snapshot.commands;
-    const filter = this.root.querySelector("#search").value.trim().toLocaleLowerCase();
-    const matches = commands.filter(({ name, group }) => `${name} ${group}`.toLocaleLowerCase().includes(filter))
-      .sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
-    this.update("#commands", matches.length ? matches.map(({ id, name, group }) =>
-      `<div class="row"><div><strong>${escape(name)}</strong><br><small>${escape(group)}</small></div>
-        <div class="actions">
-          <button data-action="send" data-id="${id}" ${this.canSend ? "" : "disabled"}>${this.t("send")}</button>
-          <button data-action="edit" data-id="${id}">${this.t("edit")}</button>
-          <button class="danger" data-action="delete" data-id="${id}">${this.t("remove")}</button>
-        </div></div>`).join("") : `<p class="muted">${this.t(filter ? "noMatch" : "empty")}</p>`);
+    this.root.querySelectorAll("[data-page]").forEach((view) => { view.hidden = view.dataset.page !== this.page; });
+    this.root.querySelectorAll('nav button').forEach((button) => button.setAttribute("aria-pressed", button.dataset.id === this.page));
+    const { devices, connected, networks, groups, virtual } = this.snapshot;
+    this.q("#broker").textContent =
+      `${this.t(connected ? "mqttOnline" : "mqttOffline")} · ${this.t("networks")} ${Object.keys(networks).length}`;
+    if (this.page === "overview") {
+      this.update("#overview", [["devices", devices.filter(({ excluded }) => !excluded).length],
+        ["library", groups.length], ["virtual", Object.keys(virtual).length]].map(([key, count]) =>
+        `<article class="card metric"><h2>${this.t(key)}</h2><strong>${count}</strong>
+          ${this.button("page", "view", key)}</article>`).join(""));
+    } else if (this.page === "devices") {
+      this.renderDevices();
+    } else if (this.page === "library") {
+      this.renderLibrary();
+    } else if (this.page === "catalogs") {
+      this.renderCatalogs();
+    } else if (this.page === "virtual") {
+      this.renderVirtual();
+    }
+    this.tick();
+  }
+
+  renderDevices() {
+    const { devices } = this.snapshot;
+    this.update("#devices", devices.length ? devices.map((device) =>
+      `<div class="row"><div><strong>${escape(device.name)}</strong>
+        <small>${escape(device.network)} · ${escape(device.model || device.address)}</small>
+        <details><summary>${this.t("deviceId")}</summary><code>${device.id}</code></details>
+        </div><span class="status ${device.available ? "online" : ""}">${this.t(device.excluded ? "removed" : device.available ? "online" : "offline")}</span>
+        ${device.excluded ? this.button("readd", "readd", device.id, "", !device.present) : ""}</div>`
+    ).join("") : `<p class="muted">${this.t("noDevices")}</p>`);
+  }
+
+  renderLibrary() {
+    if (!this.snapshot) return;
+    const select = this.q("#quick-emitter");
+    const previous = select.value || this.quickEmitter || this.selectable("send").find((device) => device.available)?.id || "";
+    this.update("#quick-emitter", this.deviceOptions("send", previous));
+    select.value = previous;
+    this.quickEmitter = previous;
+    const canSend = this.selectable("send").some((device) => device.id === previous && device.available);
+    const query = this.q("#search").value.trim().toLocaleLowerCase();
+    const { groups, commands } = this.snapshot;
+    const b = (...args) => this.button(...args);
+    const html = [...groups].sort((a, b) => a.name.localeCompare(b.name)).map((group) => {
+      const groupCommands = commands.filter((command) => command.group_id === group.id);
+      const matches = groupCommands.filter((command) =>
+        `${group.name}.${command.name}`.toLocaleLowerCase().includes(query)).sort((a, b) => a.name.localeCompare(b.name));
+      if (query && !matches.length && !group.name.toLocaleLowerCase().includes(query)) return "";
+      return `<details class="card group" data-group="${group.id}" ${query || !this.folded.has(group.id) ? "open" : ""}>
+        <summary><strong>${escape(group.name)}</strong> <small>${groupCommands.length}</small></summary>
+        <div class="actions group-actions">
+          ${b("learn", "newCommand", group.id, "primary")}${b("edit_group", "edit", group.id)}
+          ${b("copy_group", "copy", group.id)}${b("import", "importFile", group.id)}${b("export", "export", group.id)}
+          ${b("delete_group", "remove", group.id, "danger")}
+        </div>
+        ${matches.length ? matches.map(({ id, name }) => `
+          <div class="row"><div><strong>${escape(name)}</strong><small>${escape(group.name)}.${escape(name)}</small></div>
+            <div class="actions">${b("send", "send", id, "", !canSend)}${b("edit", "edit", id)}
+              ${b("copy_command", "copy", id)}${b("relearn", "relearn", id)}${b("delete", "remove", id, "danger")}</div></div>`
+        ).join("") : `<p class="muted">${this.t(query ? "noMatch" : "empty")}</p>`}
+      </details>`;
+    }).join("");
+    this.update("#commands", html || `<p class="muted">${this.t(query ? "noMatch" : "noGroups")}</p>`);
+  }
+
+  renderCatalogs() {
+    const b = (...args) => this.button(...args);
+    const result = this.catalogResults;
+    if (result) {
+      this.update("#catalog-results", result.profiles.map((profile) => `
+        <div class="row"><div><strong>${escape(profile.brand)} · ${escape(profile.models.join(", "))}</strong>
+        <small>${this.t(profile.kind)} · ${escape(profile.remote || profile.source)} · ${escape(profile.id)}</small></div>
+        ${b("profile", "openProfile", profile.id)}</div>`).join("") +
+        (result.total ? `<div class="actions pager">
+          ${b("catalog_prev", "previous", "", "", this.catalogOffset === 0)}
+          <small>${this.catalogOffset + 1}–${Math.min(result.total, this.catalogOffset + 35)} / ${result.total}</small>
+          ${b("catalog_next", "next", "", "", this.catalogOffset + 35 >= result.total)}</div>` :
+          `<p class="muted">${this.t("noProfiles")}</p>`));
+    } else {
+      this.update("#catalog-results", `<p class="muted">${this.t("searchHelp")}</p>`);
+    }
+    this.update("#catalogs", this.snapshot.catalogs.map(({ id, name, source, swings }) =>
+      `<div class="row"><div><strong>${escape(name)}</strong>
+      ${swings.length ? `<small>${escape(swings.join(", "))}</small>` : ""}</div><div class="actions">
+      ${source ? b("catalog_update", "updateProfile", source) : ""}
+      ${id === "smartir-1000" ? `<small>${this.t("builtIn")}</small>` : b("delete_catalog", "remove", id, "danger")}
+      </div></div>`).join(""));
   }
 
   renderVirtual() {
-    const { virtual, catalogs, commands } = this.snapshot;
-    const items = Object.values(virtual);
-    this.update("#virtual", items.length ? items.map(({ name, kind }) =>
-      `<div class="row"><div>${escape(name)} <small>${this.t(kind)}</small></div></div>`).join("")
-      : `<p class="muted">${this.t("noneVirtual")}</p>`);
-    const options = (selector, values) => {
-      const control = this.root.querySelector(selector);
-      const previous = control.value;
-      this.update(selector, `<option value="">${this.t("choose")}</option>` + values.map(({ id, name, group }) =>
-        `<option value="${id}">${escape(group ? `${group} / ${name}` : name)}</option>`).join(""));
-      if (values.some(({ id }) => id === previous)) control.value = previous;
-    };
-    options('[name="catalog"]', catalogs);
-    for (const action of ["open", "close", "stop"]) options(`[name="${action}"]`, commands);
-    const climate = this.root.querySelector('[name="kind"]').value === "climate";
-    this.root.querySelector("#climate-fields").hidden = !climate;
-    this.root.querySelector("#cover-fields").hidden = climate;
-    for (const field of ["catalog", "open", "close", "stop"]) {
-      const control = this.root.querySelector(`[name="${field}"]`);
-      control.disabled = field === "catalog" ? !climate : climate;
-      control.required = field !== "stop" && !control.disabled;
-    }
-    this.root.querySelector("#create").disabled = !this.canSend;
+    const devices = new Map(this.snapshot.devices.map((device) => [device.id, device]));
+    this.update("#virtual", Object.entries(this.snapshot.virtual).map(([id, item]) => {
+      const device = devices.get(item.device);
+      return `<div class="row"><div><strong>${escape(item.name)}</strong>
+      <small>${this.t(item.kind)} · ${escape(device ? `${device.name} · ${device.network}` : this.t("offline"))}</small></div>
+      ${this.button("virtual", "edit", id)}</div>`;
+    }).join("") || `<p class="muted">${this.t("noneVirtual")}</p>`);
   }
 
-  click(event) {
+  async searchCatalog(offset, filter) {
+    if (filter) this.catalogFilter = filter;
+    const result = await this.mutate("catalog_search", { ...this.catalogFilter, offset }, false);
+    if (!result) return;
+    this.catalogOffset = offset;
+    this.catalogResults = result;
+    this.renderCatalogs();
+  }
+
+  showDialog(title, body) {
+    const node = this.q("#dialog");
+    node.innerHTML = `<div class="heading dialog-heading"><h2>${escape(this.t(title))}</h2>${this.button("close_dialog", "cancel")}</div>
+       <p class="dialog-notice" role="status" hidden></p>${body}`;
+    if (!node.open) node.showModal();
+  }
+
+  closeDialog() {
+    clearInterval(this.clock);
+    const session = this.learning;
+    this.learning = null;
+    if (session?.token && session.learner) {
+      const record = this.snapshot?.devices.find(({ id }) => id === session.learner);
+      if (record?.capture === session.token && record.learning) {
+        this.client.callWS({ type: domain + "/mutate", action: "cancel_learning",
+          data: { device: session.learner, capture: session.token } }).catch(() => {});
+      }
+    }
+  }
+
+  editDialog(action, id) {
+    const isGroup = action.includes("group");
+    const item = (isGroup ? this.snapshot.groups : this.snapshot.commands).find((row) => row.id === id);
+    const name = action.startsWith("copy") ? `${item.name} ${this.t("copySuffix")}`.slice(0, 100) : item?.name || "";
+    const title = { new_group: "newGroup", edit_group: "editGroup", copy_group: "copyGroup",
+      edit: "editCommand", copy_command: "copyCommand" }[action];
+    this.showDialog(title, `<form id="edit-form" data-operation="${action}" data-id="${escape(id)}">
+      <label>${this.t("name")}<input name="name" required maxlength="100" value="${escape(name)}"></label>
+      ${!isGroup ? `<label>${this.t("group")}<select name="group" required>${this.options(this.snapshot.groups, item.group_id)}</select></label>` : ""}
+      <div><button class="primary">${this.t("saveChanges")}</button></div>
+    </form>`);
+  }
+
+  learnDialog(mode, id) {
+    const isMatch = mode === "match";
+    const old = mode === "relearn" ? this.snapshot.commands.find((item) => item.id === id) : null;
+    this.learning = { mode, group: old?.group_id || id, command: old?.id,
+      climate: id === "climate", captures: [], results: [], tested: new Map(), token: null };
+    const group = this.snapshot.groups.find((item) => item.id === this.learning.group);
+    const emitter = this.selectable("send").find((device) => device.available)?.id || "";
+    this.showDialog(isMatch ? (id === "climate" ? "matchAC" : "matchGeneral") : (old ? "relearn" : "learn"),
+      `<form id="learn-form">
+        ${group ? `<p class="muted">${escape(group.name)}</p>` : ""}
+        ${isMatch ? `<p>${this.t(id === "climate" ? "matchACHint" : "matchGeneralHint")}</p>` :
+          `<label>${this.t("functionName")}<input name="name" required maxlength="100" value="${escape(old?.name || "")}" ${old ? "readonly" : ""}></label>`}
+        <div class="fields"><label>${this.t("learner")}<select name="learner" required>${this.deviceOptions("learn")}</select></label>
+        <label>${this.t("testEmitter")}<select name="emitter">${this.deviceOptions("send", emitter)}</select></label></div>
+        <p id="capture-status" role="status">${this.t("learningReady")}</p>
+        <div class="actions">${this.button("start_learning", "start", "", "primary")}${this.button("stop_learning", "stopLearning")}
+        ${this.button(isMatch ? "collect" : "test_capture", isMatch ? "addCapture" : "test")}
+        ${isMatch ? this.button("find_matches", "findMatches") : `<button class="primary" id="save-capture">${this.t("save")}</button>`}</div>
+      </form>${isMatch ? '<div id="matches"></div>' : ""}`);
+    clearInterval(this.clock);
+    this.clock = setInterval(() => this.tick(), 500);
+    this.tick();
+  }
+
+  tick() {
+    const session = this.learning;
+    const form = this.q("#learn-form");
+    if (!session || !form) return;
+    const record = this.snapshot?.devices.find(({ id, capture }) => id === session.learner && capture === session.token);
+    const active = record?.learning;
+    const received = record?.learned;
+    const seconds = Math.max(0, Math.ceil((record?.deadline || 0) - Date.now() / 1000));
+    this.q("#capture-status").textContent = active ? `${this.t("waiting")} ${seconds} s`
+      : received ? this.t("learned") : record?.timed_out ? this.t("timedOut") : this.t("learningReady");
+    if (session.mode === "match") {
+      this.q("#capture-status").textContent += ` · ${this.t("captured")} ${session.captures.length}/5`;
+      this.q('[data-action="collect"]').disabled = !received || session.captures.length >= 5 || session.collected === session.token;
+      this.q('[data-action="find_matches"]').disabled = session.captures.length === 0;
+    } else {
+      this.q('[data-action="test_capture"]').disabled = !received;
+      this.q("#save-capture").disabled = !received;
+    }
+    this.q('[data-action="start_learning"]').disabled = Boolean(active);
+    this.q('[data-action="stop_learning"]').disabled = !active;
+    form.elements.learner.disabled = Boolean(active);
+  }
+
+  captureData() {
+    return { device: this.learning.learner, capture: this.learning.token };
+  }
+
+  async startLearning() {
+    const form = this.q("#learn-form");
+    if (!form.elements.learner.reportValidity() || (form.elements.name && !form.elements.name.reportValidity())) return;
+    const learner = form.elements.learner.value;
+    const capture = await this.mutate("learn", { device: learner });
+    if (capture && this.learning) {
+      this.learning.learner = learner;
+      this.learning.token = capture;
+      this.tick();
+    }
+  }
+
+  async findMatches() {
+    const session = this.learning;
+    if (!session?.captures.length) return;
+    const results = await this.mutate("catalog_match", { captures: session.captures, climate: session.climate }, false);
+    if (results && this.learning === session) {
+      session.results = results;
+      this.renderMatches();
+    }
+  }
+
+  renderMatches() {
+    const { results, tested, climate } = this.learning;
+    const selected = this.q("#learn-form").elements.emitter.value;
+    this.update("#matches", results.map((item) => `<div class="row"><div>
+      <strong>${escape(item.brand)} · ${escape(item.models.join(", "))}</strong>
+      <small>${escape(item.remote || item.id)}</small>
+      <small>${item.matches.map((match) => `${escape(match.command)} · ${Math.round(match.score * 100)}%`).join(" / ")}</small>
+      </div><div class="actions">${this.button("test_match", "test", item.id)}
+      ${this.button("use_match", climate ? "confirmCreate" : "confirmImport", item.id, "primary", !selected || tested.get(item.id) !== selected)}</div></div>`
+    ).join("") || `<p class="muted">${this.t("noMatches")}</p>`);
+  }
+
+  profileDialog(id) {
+    const item = this.catalogResults?.profiles.find((profile) => profile.id === id);
+    if (!item) return;
+    this.showDialog("profileDetails", `<p><strong>${escape(item.brand)} · ${escape(item.models.join(", "))}</strong></p>
+      <p class="muted">${escape(item.remote || item.id)} · ${this.t(item.kind)}</p>
+      <label>${this.t("testEmitter")}<select id="profile-emitter">${this.deviceOptions("send")}</select></label>
+      <div class="actions group-actions">
+        ${this.button("test_profile", item.kind === "climate" ? "testPowerOff" : "test", item.id)}
+        ${this.button("install_profile", item.kind === "climate" ? "downloadProfile" : "importProfile", item.id, "primary")}
+      </div>`);
+  }
+
+  virtualDialog(id, selectedCatalog = "", selectedEmitter = "") {
+    const item = this.snapshot.virtual[id];
+    const kind = item?.kind || "climate";
+    this.virtualEdit = { id, record: item || { kind, catalog: selectedCatalog, device: selectedEmitter }, stage: 1 };
+    this.showDialog(id ? "editVirtual" : "create", `<form id="virtual-wizard">
+       <div id="virtual-identity" class="fields">
+         <label>${this.t("name")}<input name="name" value="${escape(item?.name || "")}" maxlength="100" required></label>
+         <label>${this.t("type")}<select name="kind" ${id ? "disabled" : ""}>${this.options(kinds.map((value) =>
+            ({ id: value, name: this.t(value) })), kind)}</select></label>
+         <label>${this.t("emitter")}<select name="device" required>${this.deviceOptions("send", item?.device || selectedEmitter)}</select></label>
+         <label id="virtual-group">${this.t("group")}<select name="group">${this.options(this.snapshot.groups, item?.group)}</select></label>
+         <label id="virtual-catalog">${this.t("profile")}<select name="catalog">${this.options(this.snapshot.catalogs, item?.catalog || selectedCatalog)}</select></label>
+         <label id="virtual-subtype">${this.t("subtype")}<select name="subtype"></select></label>
+       </div>
+       <div id="virtual-mapping" hidden></div>
+       <div class="actions wizard-footer">
+         ${this.button("virtual_back", "back")}
+         <button type="submit" class="primary" id="virtual-submit">${this.t("next")}</button>
+       </div>
+    </form>`);
+    this.q('[data-action="virtual_back"]').hidden = true;
+    this.virtualOptions(this.q("#virtual-wizard"));
+  }
+
+  virtualOptions(form) {
+    const kind = form.elements.kind.value;
+    const climate = kind === "climate";
+    this.q("#virtual-group").hidden = climate;
+    this.q("#virtual-catalog").hidden = !climate;
+    form.elements.group.disabled = climate;
+    form.elements.catalog.disabled = !climate;
+    form.elements.catalog.required = climate;
+    const subtypes = kind === "cover" ? ["curtain", "blind"]
+      : kind === "media_player" ? ["tv", "projector", "speaker", "receiver"] : [];
+    this.q("#virtual-subtype").hidden = !subtypes.length;
+    form.elements.subtype.disabled = !subtypes.length;
+    form.elements.subtype.innerHTML = this.options(subtypes.map((value) => ({ id: value, name: this.t(value) })),
+      this.virtualEdit.record.subtype || subtypes[0]);
+  }
+
+  mappingRow(action, command, group, fixed) {
+    const prioritized = [...this.snapshot.commands].sort((a, b) =>
+      Number(b.group_id === group) - Number(a.group_id === group) || a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+    const options = prioritized.map((item) => ({ id: item.id, name: `${item.group}.${item.name}` }));
+    return `<div class="row mapping">
+      <label>${this.t("functionName")}<input data-mapping-name value="${escape(action)}" maxlength="100" ${fixed ? "readonly" : "required"}></label>
+      <label>${this.t("command")}<select data-mapping-command ${required[this.virtualEdit.kind]?.includes(action) ? "required" : ""}>
+        ${this.options(options, command)}</select></label>
+      ${this.button("test_mapping", "test")}
+      ${fixed ? "" : this.button("remove_mapping", "remove", "", "danger")}
+    </div>`;
+  }
+
+  virtualStage(form, stage) {
+    const edit = this.virtualEdit;
+    if (stage === 2) {
+      edit.stage = stage;
+      edit.kind = form.elements.kind.value;
+      edit.group = form.elements.group.value;
+      const mapping = this.q("#virtual-mapping");
+      if (edit.kind === "climate") {
+        mapping.innerHTML = `<p class="muted">${this.t("climateTestHint")}</p>
+          <div class="actions">${this.button("test_virtual_climate", "testPowerOff")}</div>`;
+      } else {
+        const codes = edit.draft || edit.record.actions || {};
+        const suggested = standard[edit.kind] || [];
+        mapping.innerHTML = `<p class="muted">${this.t("mapHint")}</p>
+          <div id="mapping-rows">${suggested.map((name) => this.mappingRow(name, codes[name], edit.group, true)).join("")}
+          ${Object.entries(codes).filter(([key]) => !suggested.includes(key)).map(([name, code]) =>
+            this.mappingRow(name, code, edit.group, false)).join("")}</div>
+          ${this.button("add_mapping", "addFunction")}`;
+      }
+    } else {
+      edit.draft = this.readMappings(form, false);
+      this.q("#virtual-mapping").replaceChildren();
+      edit.stage = 1;
+    }
+    this.q("#virtual-identity").hidden = stage === 2;
+    this.q("#virtual-mapping").hidden = stage === 1;
+    this.q('[data-action="virtual_back"]').hidden = stage === 1;
+    this.q("#virtual-submit").textContent = this.t(stage === 1 ? "next" : (edit.id ? "saveChanges" : "create"));
+  }
+
+  readMappings(form, validate) {
+    const actions = Object.create(null);
+    for (const row of form.querySelectorAll(".mapping")) {
+      const name = row.querySelector("[data-mapping-name]").value.trim();
+      const command = row.querySelector("[data-mapping-command]").value;
+      if (!command) continue;
+      if (validate && (!name || Object.hasOwn(actions, name))) {
+        this.notice("command_exists", true);
+        return null;
+      }
+      if (name) actions[name] = command;
+    }
+    return actions;
+  }
+
+  async saveVirtual(form) {
+    if (this.virtualEdit.stage === 1) {
+      this.virtualStage(form, 2);
+      return;
+    }
+    const actions = this.readMappings(form, true);
+    if (!actions) return;
+    const data = toData(form);
+    data.kind = this.virtualEdit.kind;
+    for (const key of ["group", "catalog", "subtype"]) if (!data[key]) delete data[key];
+    data.actions = actions;
+    if (this.virtualEdit.id) data.id = this.virtualEdit.id;
+    if (await this.mutate("create_virtual", data)) {
+      this.q("#dialog").close();
+      this.page = "virtual";
+      this.render();
+    }
+  }
+
+  async click(event) {
     const button = event.target.closest("button[data-action]");
     if (!button) return;
     const { action, id } = button.dataset;
+    if (action === "page") {
+      this.page = id;
+      this.render();
+      if (id === "catalogs" && !this.catalogResults) await this.searchCatalog(0, {});
+      return;
+    }
     if (action === "refresh") return this.refresh();
-    if (action === "select") {
-      this.selected = id;
-      this.root.querySelector("#save-form").reset();
-      return this.render();
+    if (action === "close_dialog") return this.q("#dialog").close();
+    if (action === "import") {
+      this.importGroup = id;
+      return this.q("#file").click();
     }
-    if (action === "import") return this.root.querySelector("#file").click();
-    if (action === "export") return this.download();
-    if (action === "close_dialog") return this.root.querySelector("#edit-dialog").close();
-    if (action === "edit") {
-      const item = this.snapshot.commands.find((command) => command.id === id);
-      if (!item) return;
-      const form = this.root.querySelector("#edit-form");
-      form.dataset.id = id;
-      form.elements.name.value = item.name;
-      form.elements.group.value = item.group;
-      return this.root.querySelector("#edit-dialog").showModal();
+    if (action === "export") return this.download(id);
+    if (["new_group", "edit_group", "copy_group", "edit", "copy_command"].includes(action)) {
+      return this.editDialog(action, id);
     }
-    if (["delete", "delete_catalog"].includes(action) && !window.confirm(this.t("deleteConfirm"))) return;
-    const data = {
-      learn: { device: this.selected }, cancel_learning: { device: this.selected },
-      readd: { device: id }, send: { device: this.selected, command: id },
-      delete: { command: id }, delete_catalog: { catalog: id },
-    }[action];
-    if (data) this.mutate(action, data);
+    if (["learn", "relearn", "match"].includes(action)) return this.learnDialog(action, id);
+    if (action === "start_learning") return this.startLearning();
+    if (action === "stop_learning") return this.mutate("cancel_learning", this.captureData());
+    if (action === "test_capture") {
+      const emitter = this.q("#learn-form").elements.emitter.value;
+      return emitter ? this.mutate("test_learned", { ...this.captureData(), emitter }) : this.notice("emitter_unavailable", true);
+    }
+    if (action === "collect") {
+      const session = this.learning;
+      const signal = await this.mutate("capture", this.captureData(), false);
+      if (signal && this.learning === session) {
+        session.captures.push(signal);
+        session.collected = session.token;
+        session.tested.clear();
+        session.results = [];
+        this.update("#matches", "");
+        this.tick();
+      }
+      return;
+    }
+    if (action === "find_matches") return this.findMatches();
+    if (action === "test_match") {
+      const session = this.learning;
+      const device = this.q("#learn-form").elements.emitter.value;
+      if (!device) return this.notice("emitter_unavailable", true);
+      const item = session.results.find((result) => result.id === id);
+      const target = item.matches[0].command;
+      if (await this.mutate("catalog_preview", { device, profile: id, action: target })) {
+        session.tested.set(id, device);
+        this.renderMatches();
+      }
+      return;
+    }
+    if (action === "use_match") {
+      const session = this.learning;
+      const device = this.q("#learn-form").elements.emitter.value;
+      if (!device || session.tested.get(id) !== device || !window.confirm(this.t("confirmResponse"))) return;
+      const result = await this.mutate("catalog_install", { profile: id });
+      if (result?.catalog) {
+        this.learning = null;
+        return this.virtualDialog("", result.catalog, device);
+      }
+      if (result?.group) {
+        this.q("#dialog").close();
+        this.page = "library";
+        this.render();
+      }
+      return;
+    }
+    if (action === "profile") return this.profileDialog(id);
+    if (action === "test_profile") {
+      const device = this.q("#profile-emitter").value;
+      return device ? this.mutate("catalog_preview", { profile: id, device }) : this.notice("emitter_unavailable", true);
+    }
+    if (action === "install_profile" || action === "catalog_update") {
+      const result = await this.mutate("catalog_install", { profile: id, refresh: action === "catalog_update" });
+      if (result && action === "install_profile") this.q("#dialog").close();
+      return;
+    }
+    if (action === "catalog_prev" || action === "catalog_next") {
+      return this.searchCatalog(Math.max(0, this.catalogOffset + (action === "catalog_prev" ? -35 : 35)));
+    }
+    if (action === "virtual") return this.virtualDialog(id);
+    if (action === "virtual_back") return this.virtualStage(this.q("#virtual-wizard"), 1);
+    if (action === "add_mapping") {
+      this.q("#mapping-rows").insertAdjacentHTML("beforeend", this.mappingRow("", "", this.virtualEdit.group, false));
+      this.q("#mapping-rows .mapping:last-child input").focus();
+      return;
+    }
+    if (action === "remove_mapping") return button.closest(".mapping").remove();
+    if (action === "test_mapping") {
+      const command = button.closest(".mapping").querySelector("[data-mapping-command]").value;
+      const device = this.q("#virtual-wizard").elements.device.value;
+      return command ? this.mutate("send", { command, device }) : this.notice("command_unavailable", true);
+    }
+    if (action === "test_virtual_climate") {
+      const fields = this.q("#virtual-wizard").elements;
+      return this.mutate("catalog_preview", { catalog: fields.catalog.value, device: fields.device.value, action: "off" });
+    }
+    if (["delete", "delete_group", "delete_catalog"].includes(action) && !window.confirm(this.t("deleteConfirm"))) return;
+    const data = { readd: { device: id }, delete: { command: id }, delete_group: { group: id },
+      delete_catalog: { catalog: id }, send: { device: this.q("#quick-emitter").value, command: id } }[action];
+    if (data) await this.mutate(action, data);
   }
 
   async submit(event) {
     event.preventDefault();
     const form = event.target;
-    const data = Object.fromEntries(new FormData(form));
-    if (form.id === "edit-form") {
-      if (await this.mutate("update", { ...data, command: form.dataset.id })) this.root.querySelector("#edit-dialog").close();
+    const data = toData(form);
+    if (form.id === "catalog-search") return this.searchCatalog(0, data);
+    if (form.id === "virtual-wizard") return this.saveVirtual(form);
+    if (form.id === "learn-form") {
+      if (this.learning.mode === "match") return this.findMatches();
+      const session = this.learning;
+      const next = session.command ? { command: session.command } : { group: session.group, name: data.name };
+      if (await this.mutate(session.command ? "relearn" : "save", { ...next, ...this.captureData() })) {
+        if (session.command) this.q("#dialog").close();
+        else {
+          session.token = null;
+          form.elements.name.value = "";
+          form.elements.name.focus();
+          this.tick();
+        }
+      }
       return;
     }
-    data.device = this.selected;
-    if (!data.stop) delete data.stop;
-    if (await this.mutate(form.id === "save-form" ? "save" : "create_virtual", data)) {
-      form.elements.name.value = "";
-    }
+    const id = form.dataset.id;
+    const operation = form.dataset.operation;
+    const action = operation === "new_group" ? "edit_group" : operation === "edit" ? "update" : operation;
+    if (id) data[operation.includes("group") ? "group" : "command"] = id;
+    if (await this.mutate(action, data)) this.q("#dialog").close();
   }
 
   notice(message, error = false) {
-    const notice = this.root.querySelector("#notice");
-    notice.textContent = this.t(message);
-    notice.toggleAttribute("data-error", error);
+    const global = this.q("#notice");
+    const local = this.q("#dialog")?.open ? this.q(".dialog-notice") : null;
+    for (const notice of [global, local].filter(Boolean)) {
+      notice.hidden = false;
+      notice.textContent = this.t(message);
+      notice.toggleAttribute("data-error", error);
+    }
   }
 
-  async mutate(action, data) {
-    if (this.pending) return false;
+  async mutate(action, data, refresh = true) {
+    if (this.pending) return null;
     this.pending = true;
+    this.setAttribute("aria-busy", "true");
     try {
-      await this.client.callWS({ type: domain + "/mutate", action, data });
-      this.notice(this.t("notice"));
-      await this.refresh();
-      return true;
+      const result = await this.client.callWS({ type: domain + "/mutate", action, data });
+      if (refresh) {
+        this.notice("notice");
+        await this.refresh();
+      }
+      return result ?? true;
     } catch (error) {
       this.notice(error.message, true);
-      return false;
+      return null;
     } finally {
       this.pending = false;
+      this.removeAttribute("aria-busy");
     }
   }
 
@@ -331,19 +719,22 @@ class IRStudioPanel extends HTMLElement {
     const file = input.files[0];
     input.value = "";
     if (!file) return;
-    if (file.size > 2_000_000) return this.notice("import_too_large", true);
+    if (file.size > 3_500_000) return this.notice("import_too_large", true);
     try {
-      await this.mutate("import", { source: await file.text() });
+      const data = { source: await file.text(), name: file.name.replace(/\.[^.]+$/, "").slice(0, 100) };
+      if (this.importGroup) data.group = this.importGroup;
+      await this.mutate("import", data);
     } catch (error) {
       this.notice(error.message, true);
     }
   }
 
-  async download() {
+  async download(group) {
     try {
-      const data = await this.client.callWS({ type: domain + "/export" });
+      const data = await this.client.callWS({ type: domain + "/export", ...(group ? { group } : {}) });
       const href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
-      Object.assign(document.createElement("a"), { href, download: "ir-studio-v2-library.json" }).click();
+      const name = group ? this.snapshot.groups.find((item) => item.id === group)?.name : "ir-studio-v2-library";
+      Object.assign(document.createElement("a"), { href, download: `${name || "ir-studio-v2"}.json` }).click();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
     } catch (error) {
       this.notice(error.message, true);

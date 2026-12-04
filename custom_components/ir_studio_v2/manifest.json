@@ -1,7 +1,7 @@
 {
   "domain": "ir_studio_v2",
   "name": "IR Studio 2.0",
-  "version": "2.0.0-beta.2",
+  "version": "2.0.0-beta.3",
   "config_flow": true,
   "dependencies": ["frontend", "infrared", "mqtt", "websocket_api"],
   "documentation": "https://github.com/lanpili/IR-Studio-2.0",

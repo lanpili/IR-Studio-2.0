@@ -39,9 +39,9 @@ class API:
                 assert response["success"], response
                 return response.get("result")
 
-    async def mutate(self, action, *, failure=None, **data):
+    async def mutate(self, operation, *, failure=None, **data):
         return await self.call(
-            DOMAIN + "/mutate", action=action, data=data, failure=failure
+            DOMAIN + "/mutate", action=operation, data=data, failure=failure
         )
 
     async def state(self):
@@ -111,7 +111,11 @@ def inventory(name, native=False):
             "ieee_address": "0x00124b0000000001",
             "friendly_name": name,
             "supported": True,
-            "definition": {"model": "TS1201", "vendor": "Test", "exposes": exposes},
+            "definition": {
+                "model": "TS1201" if native else "ZS06",
+                "vendor": "Test",
+                "exposes": exposes,
+            },
         },
         {
             "ieee_address": "0x00124b0000000002",
@@ -234,6 +238,9 @@ async def run():
             await api.publish(
                 legacy_topic, {"learned_ir_code": LEGACY_CODE}, retain=True
             )
+            # The broker can echo a live retained publication as non-retained.
+            # Complete that publication before arming the receiver.
+            await asyncio.sleep(0.2)
             await api.mutate("learn", device=legacy)
             await api.packet(legacy_topic + "/set", "learn_ir_code", "ON")
             await api.mutate("learn", device=legacy, failure="learning_active")

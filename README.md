@@ -1,32 +1,39 @@
 # IR Studio 2.0
 
-独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.2**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
+独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.3**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
 
 ## 通过 HACS 安装
 
 1. 打开 Home Assistant 侧栏的 **HACS**，点右上角 **⋮ → 自定义仓库**。
 2. 添加仓库 `https://github.com/lanpili/IR-Studio-2.0`，类别选择 **集成（Integration）**。
-3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.2`。如果只显示默认分支，可以选择 `main`。
+3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.3`。如果只显示默认分支，可以选择 `main`。
 4. 重启 Home Assistant。确认 HA 的 MQTT 集成已连接到 Zigbee2MQTT 使用的 Broker，再前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0**。
 
 [用 My Home Assistant 在 HACS 中打开仓库](https://my.home-assistant.io/redirect/hacs_repository/?owner=lanpili&repository=IR-Studio-2.0&category=integration)
 
 ## 手动安装
 
-1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.2) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
+1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.3) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
 2. 重启 Home Assistant。确认 **MQTT** 集成已连接到 Zigbee2MQTT 使用的 Broker。
 3. 前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0** 并完成配置。
 4. 管理员可在侧栏打开 **IR Studio 2.0**。桥接网络通过保留的 `<base_topic>/bridge/devices` 清单发现，支持自定义及多级主题。MQTT 用户需要能订阅 `#`，并能向对应设备的 `<base_topic>/<friendly_name>/set` 发布消息。
 
 ## 使用
 
-- **设备**。依照 Zigbee2MQTT 提供的能力识别发送、接收和学习功能。同一网络内修改 Zigbee2MQTT 友好名称会更新设备显示名称和发送主题，保留注册身份。可在 HA 原生设备页删除，随后在 IR Studio 面板选择 **重新添加**。更换 Zigbee2MQTT 的 `base_topic` 会改变该网络中设备的身份。
-- **学习与发送**。选中设备，开始学习并按下实体遥控器的按键。接收后为指令命名和分组，再从任一可用发射器发送。学习有 15 秒窗口，可取消。支持在 HA 自动化中调用 `ir_studio_v2.send`，需提供设备 ID 和指令 ID。设备 ID 可在设备卡片展开查看，指令 ID 是导出 JSON 的 `commands` 对象键。
-- **共享指令库**。支持搜索、修改名称与分组、删除、导出和本地 JSON 上传。相同 ID 且内容相同的项目可重复导入。存在冲突时，文件整体拒绝。导出包含共享指令和导入的空调码库。
-- **空调码库**。内置 SmartIR 编号 1000（Toyotomi AKIRA GAN/GAG-A128 VL）。可上传其他设备的 SmartIR Broadlink Base64 空调 JSON。码库须包含关机码与所列温度、模式和风速组合的完整指令。上传上限为 2 MB。
-- **虚拟空调与窗帘**。空调选择发射器和适用码库。窗帘选择打开、关闭指令，可加停止指令。HA 会生成原生 `climate` 和 `cover` 实体。红外控制采用推定状态，窗帘没有位置反馈。
-- **HomeKit**。使用 HA 自带的 **HomeKit Bridge**，将需要的虚拟空调和窗帘实体加入桥接后配对。支持的操作由 HomeKit 和实体能力决定。空调设定温度会对齐到码库支持的最近温度。
-- **语言**。面板跟随 HA 的语言设置，提供简体中文、繁体中文、日文和英文。
+侧栏分为 **概览、红外设备、共享指令库、红外码库、虚拟设备、设置**。面板跟随 Home Assistant 的配色，支持简体中文、英文，并保留繁体中文和日文翻译。
+
+- **红外设备**。通过 MQTT 自动发现各 Zigbee2MQTT 网络的受支持设备。网络内改名保留设备身份。可在 HA 原生设备页移除设备，再在 IR Studio 的设备页重新添加。
+- **共享指令库**。先创建遥控器分组，再点击 **＋ 学习新指令**。学习设备和测试发射器可分开选。捕获成功后可试发并保存，随后在同一分组继续学习。分组可重命名、复制、删除、折叠及单独导入导出。指令可跨组移动、复制、重命名或重新学习。完整显示名称为 `组名.功能名`。共享指令可发往任何兼容发射器，各网络使用同一份库。
+- **自动化发送**。调用 `ir_studio_v2.send`，传入 `device` 及 `command`。指令可填稳定 ID，也可填 `组名.功能名`。使用稳定 ID 时，改名、移动或重新学习都不会破坏已有引用。设备 ID 在设备页可见，指令 ID 位于导出 JSON 的 `commands` 对象键。
+- **红外码库**。按设备类型、品牌、设备型号或上游提供的遥控器型号搜索。空调码库按需保存，断网后可继续控制。可更新已下载的 SmartIR 码库，也可本地导入 SmartIR JSON、Flipper `.ir` 和 IR Studio 导出文件。通用码库导入后自动生成共享分组。
+- **自动匹配**。空调先采集关机键，通用遥控器可从电源键开始。可以添加同一遥控器的其他按键。候选项须经过实际发射器测试并由用户确认响应后，才能通过匹配流程创建虚拟空调或导入遥控器。查不到时可按品牌或型号手动选有码的档案。
+- **虚拟设备**。支持空调、窗帘与百叶窗、风扇、照明、电视或其他媒体播放器、开关、按钮、遥控器与自定义遥控器。创建时必须选择一台发射器。编辑时可更换发射器并保留实体 ID。操作只发往指定设备，指定设备离线时实体不可用。多个虚拟设备可以复用同一共享分组，并可各自绑定不同发射器。
+- **功能映射**。普通动作在向导中选择。如需增加自定义动作，可输入 `button:名称` 生成 HA 按钮，`speed:50` 表示风扇 50% 档，`brightness:50` 表示灯光 50% 档，`source:HDMI` 表示媒体输入。虚拟遥控器可以按名称调用任意映射或所选分组中的指令。
+- **HomeKit**。通过 HA 的 **HomeKit Bridge** 选中所需实体再配对。支持范围取决于 HA 原生实体及其映射功能。红外设备状态为推定状态，空调设定温度对齐到码库里的实际档位。
+
+## 从 Beta.2 升级
+
+直接升级同一集成 `ir_studio_v2`。升级时会给原有分组分配稳定 ID，保留原有指令 ID、虚拟实体及发射器配置。Beta.2 允许同组出现重复名称，升级时会为后续同名项追加序号，从而保留所有指令。升级前可在 Beta.2 面板导出备份。新版仍支持导入 Beta.2 导出的 JSON。
 
 ## 卸载
 
@@ -38,4 +45,5 @@
 
 - [源码研究与实现决策](docs/research.md)
 - [测试记录及复现方法](docs/testing.md)
+- [Beta.3 开发进度与码库来源](docs/beta3.md)
 - [SmartIR 代码数据与许可证](custom_components/ir_studio_v2/catalog/NOTICE.md)

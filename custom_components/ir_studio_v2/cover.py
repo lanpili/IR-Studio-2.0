@@ -5,9 +5,7 @@ from homeassistant.components.cover import (
     CoverEntity,
     CoverEntityFeature,
 )
-from homeassistant.exceptions import HomeAssistantError
 
-from .signals import Signal
 from .virtual import VirtualDevice, setup_virtual
 
 PARALLEL_UPDATES = 0
@@ -20,16 +18,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class StudioCover(VirtualDevice, CoverEntity):
     """An optimistic curtain without position feedback."""
 
-    _attr_device_class = CoverDeviceClass.CURTAIN
     _attr_is_closed = None
 
-    def __init__(self, studio, key, record):
-        super().__init__(studio, key, record)
-        self._attr_supported_features = (
-            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+    @property
+    def device_class(self):
+        return (
+            CoverDeviceClass.BLIND
+            if self.record.get("subtype") == "blind"
+            else CoverDeviceClass.CURTAIN
         )
-        if "stop" in record["actions"]:
-            self._attr_supported_features |= CoverEntityFeature.STOP
+
+    @property
+    def supported_features(self):
+        features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
+        return features | CoverEntityFeature.STOP if self.mapping("stop") else features
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
@@ -41,13 +43,7 @@ class StudioCover(VirtualDevice, CoverEntity):
 
     async def move(self, action):
         async with self.lock:
-            command = self.record["actions"].get(action)
-            saved = self.studio.library.data["commands"].get(command)
-            if saved is None:
-                raise HomeAssistantError("command_unavailable")
-            await self.studio.send(
-                self.record["device"], Signal.from_dict(saved["signal"]), self._context
-            )
+            await self.send_action(action)
             self._attr_is_closed = {"open": False, "close": True, "stop": None}[action]
             self.async_write_ha_state()
 

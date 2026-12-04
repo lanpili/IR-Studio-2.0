@@ -1,5 +1,22 @@
 # 测试记录
 
+## Beta.3
+
+新增自动化检查在隔离的 HA Core 2026.12.0 和 Mosquitto 上运行。测试包含：
+
+- Beta.2 数据分组迁移，覆盖原指令 ID、同名旧指令及虚拟映射引用。
+- 分组唯一性、同名跨组指令、重新学习、复制、移动及组级导入导出。
+- 传统 ZS06 兼容路径学习，用另一台发射器试发，并验证指令可跨网络调用。
+- 创建虚拟设备必须指定发射器；更换前后验证两个网络的 MQTT 输出主题，保持 HA 实体 ID，目标离线时不转发。
+- 原生风扇、照明、媒体播放器、开关、按钮、遥控器与自定义遥控器服务。使用本地码库测试原生空调摆风报文。
+- 真实 SmartIR 与 Flipper-IRDB 快照的索引搜索、时序抖动、多次采集候选匹配、摆风档案及无匹配处理。
+- Chromium 的分组收展、学习和匹配弹窗、虚拟设备向导、发射器编辑以及手机、平板和桌面布局。
+
+在原有测试之后运行 `python tests/beta3_smoke.py` 和 `python tests/beta3_panel_smoke.py`。需要在同一隔离实例完成 `tests/core_smoke.py` 的种子数据后运行。码库脚本在安装 HA Core 依赖的 Python 环境运行 `python tests/catalog_smoke.py /path/to/SmartIR /path/to/Flipper-IRDB`，使用 [Beta.3 文档](beta3.md) 指定的上游提交。该脚本从本地快照读取文件，覆盖断网测试环境下的索引匹配。
+
+## 基线回归
+
+
 在本地 Docker 网络中运行官方 `ghcr.io/home-assistant/home-assistant:2026.12.0` 与独立的 Mosquitto 2。HA 的 `/api/config` 返回 Core 版本 `2026.12.0`。通过 HA REST、WebSocket、设备注册表、MQTT、实际侧栏面板和 HomeKit Accessory Protocol 验证功能。
 
 | 验证项 | 覆盖 |

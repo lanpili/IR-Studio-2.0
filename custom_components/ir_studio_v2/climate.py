@@ -1,6 +1,4 @@
-"""Native HA climate entity backed by a full-state IR profile."""
-
-from math import floor
+"""Native HA climate controls for downloaded full-state IR profiles."""
 
 from homeassistant.components.climate import (
     ClimateEntityFeature,
@@ -8,13 +6,18 @@ from homeassistant.components.climate import (
     RestoreClimate,
 )
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .library import temperature_key
-from .signals import Signal
 from .virtual import VirtualDevice, setup_virtual
 
 PARALLEL_UPDATES = 0
+FEATURES = (
+    ClimateEntityFeature.TARGET_TEMPERATURE
+    | ClimateEntityFeature.FAN_MODE
+    | ClimateEntityFeature.TURN_ON
+    | ClimateEntityFeature.TURN_OFF
+)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -22,30 +25,63 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class StudioClimate(VirtualDevice, RestoreClimate):
-    """Expose a catalog as an optimistic air conditioner."""
+    """Optimistic controls with sparse, profile-defined modes, speeds and swing."""
 
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.FAN_MODE
-        | ClimateEntityFeature.TURN_ON
-        | ClimateEntityFeature.TURN_OFF
-    )
+    _attr_hvac_mode = HVACMode.OFF
+    _attr_fan_mode = None
+    _attr_swing_mode = None
 
     def __init__(self, studio, key, record):
         super().__init__(studio, key, record)
-        self.catalog = studio.catalogs[record["catalog"]]
-        self._attr_min_temp = self.catalog["min"]
-        self._attr_max_temp = self.catalog["max"]
-        self._attr_target_temperature_step = self.catalog["step"]
-        self._attr_hvac_modes = [HVACMode.OFF] + [
-            HVACMode(mode) for mode in self.catalog["modes"]
+        self._profile = None
+        self.last_mode = None
+        self.update_profile()
+
+    @callback
+    def refresh(self):
+        self.update_profile()
+        super().refresh()
+
+    @callback
+    def update_profile(self):
+        if self._profile is (
+            profile := self.studio.catalogs.get(self.record["catalog"])
+        ):
+            return
+        if profile is None:
+            return
+        self._profile = profile
+        self._attr_min_temp = profile["min"]
+        self._attr_max_temp = profile["max"]
+        self._attr_target_temperature_step = profile["step"]
+        self._attr_hvac_modes = [
+            HVACMode.OFF,
+            *(HVACMode(mode) for mode in profile["modes"]),
         ]
-        self._attr_fan_modes = self.catalog["fans"]
-        self._attr_hvac_mode = HVACMode.OFF
-        self.last_mode = self._attr_hvac_modes[1]
-        self._attr_fan_mode = self._attr_fan_modes[0]
-        self._attr_native_target_temperature = self.min_temp
+        self._attr_fan_modes = profile["fans"]
+        self._attr_swing_modes = profile.get("swings", [])
+        self._attr_supported_features = FEATURES
+        if self._attr_swing_modes:
+            self._attr_supported_features |= ClimateEntityFeature.SWING_MODE
+        if self.hvac_mode not in self.hvac_modes:
+            self._attr_hvac_mode = HVACMode.OFF
+        if self.last_mode not in self.hvac_modes[1:]:
+            self.last_mode = self.hvac_modes[1]
+        self._attr_fan_mode = (
+            self.fan_mode if self.fan_mode in self.fan_modes else self.fan_modes[0]
+        )
+        self._attr_swing_mode = (
+            self.swing_mode
+            if self.swing_mode in self._attr_swing_modes
+            else next(iter(self._attr_swing_modes), None)
+        )
+        if not self.valid_temp(self.native_target_temperature):
+            self._attr_native_target_temperature = self.min_temp
+
+    @property
+    def available(self):
+        return self.record["catalog"] in self.studio.catalogs and super().available
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
@@ -57,55 +93,62 @@ class StudioClimate(VirtualDevice, RestoreClimate):
                 self.last_mode = HVACMode(mode)
             if (fan := state.attributes.get("fan_mode")) in self.fan_modes:
                 self._attr_fan_mode = fan
+            if (swing := state.attributes.get("swing_mode")) in self._attr_swing_modes:
+                self._attr_swing_mode = swing
         if (data := await self.async_get_last_climate_data()) is not None:
-            temp = data.native_target_temperature
-            if type(temp) in (int, float) and self.valid_temp(temp):
-                self._attr_native_target_temperature = temp
+            if self.valid_temp(data.native_target_temperature):
+                self._attr_native_target_temperature = data.native_target_temperature
 
     @property
     def extra_state_attributes(self):
         return {"last_hvac_mode": self.last_mode}
 
     def valid_temp(self, value):
-        return self.min_temp <= value <= self.max_temp and (
-            (value - self.min_temp) % self.target_temperature_step == 0
-        )
+        return type(value) in (int, float) and self.min_temp <= value <= self.max_temp
 
-    async def apply(self, mode=None, fan=None, temperature=None):
+    async def apply(self, mode=None, fan=None, temperature=None, swing=None):
         async with self.lock:
-            next_mode = self.hvac_mode if mode is None else mode
+            self.update_profile()
+            active = self.hvac_mode if mode is None else mode
             next_fan = self.fan_mode if fan is None else fan
             next_temp = (
                 self.native_target_temperature if temperature is None else temperature
             )
+            next_swing = self.swing_mode if swing is None else swing
             if (
-                next_mode not in self.hvac_modes
+                active not in self.hvac_modes
                 or next_fan not in self.fan_modes
-                or not self.min_temp <= next_temp <= self.max_temp
+                or not self.valid_temp(next_temp)
+                or (swing is not None and swing not in self._attr_swing_modes)
             ):
                 raise HomeAssistantError("unsupported_climate_state")
-            step = self.target_temperature_step
-            next_temp = (
-                self.min_temp + floor((next_temp - self.min_temp) / step + 0.5) * step
-            )
-            if next_mode == HVACMode.OFF:
+            if active == HVACMode.OFF:
                 if mode is not None:
-                    await self.studio.send(
-                        self.record["device"],
-                        Signal.from_dict(self.catalog["off"]),
-                        self._context,
-                    )
+                    await self.send_signal(self._profile["off"])
             else:
-                code = self.catalog["commands"][next_mode][next_fan][
-                    temperature_key(next_temp)
-                ]
-                await self.studio.send(
-                    self.record["device"], Signal.from_dict(code), self._context
+                table = self._profile["commands"][active]
+                if next_fan not in table:
+                    if fan is not None:
+                        raise HomeAssistantError("unsupported_climate_state")
+                    next_fan = next(iter(table))
+                temperatures = table[next_fan]
+                if self._attr_swing_modes:
+                    if next_swing not in temperatures:
+                        if swing is not None:
+                            raise HomeAssistantError("unsupported_climate_state")
+                        next_swing = next(iter(temperatures))
+                    temperatures = temperatures[next_swing]
+                target = min(
+                    temperatures,
+                    key=lambda value: (abs(float(value) - next_temp), -float(value)),
                 )
-                self.last_mode = next_mode
-            self._attr_hvac_mode = next_mode
+                await self.send_signal(temperatures[target])
+                next_temp = float(target)
+                self.last_mode = active
+            self._attr_hvac_mode = active
             self._attr_fan_mode = next_fan
             self._attr_native_target_temperature = next_temp
+            self._attr_swing_mode = next_swing
             self.async_write_ha_state()
 
     async def async_set_hvac_mode(self, hvac_mode):
@@ -118,6 +161,9 @@ class StudioClimate(VirtualDevice, RestoreClimate):
 
     async def async_set_fan_mode(self, fan_mode):
         await self.apply(fan=fan_mode)
+
+    async def async_set_swing_mode(self, swing_mode):
+        await self.apply(swing=swing_mode)
 
     async def async_turn_on(self):
         await self.apply(mode=self.last_mode)

@@ -31,6 +31,9 @@ async def run():
         await expect(panel.get_by_role("heading", name="IR Studio 2.0")).to_be_visible(
             timeout=30000
         )
+        await panel.get_by_role(
+            "button", name="Shared commands", exact=True
+        ).first.click()
         await expect(panel.get_by_text("Open & <test>", exact=True)).to_be_visible(
             timeout=10000
         )

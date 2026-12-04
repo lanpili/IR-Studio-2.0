@@ -7,6 +7,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
+from time import time
+from uuid import uuid4
 
 from homeassistant.components import infrared, mqtt
 from homeassistant.core import callback
@@ -18,6 +20,7 @@ from homeassistant.helpers.event import async_call_later
 
 from .const import DOMAIN
 from .library import BUNDLED_ID, Library, read_bundled_catalog
+from .profiles import Profiles
 from .signals import Signal, from_tuya, to_tuya
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,6 +82,9 @@ class Blaster:
     last_received_at: int | None = None
     learned: dict | None = None
     timed_out: bool = False
+    capture: str | None = None
+    deadline: float | None = None
+    armed: bool = False
 
     @property
     def topic(self):
@@ -92,6 +98,7 @@ class Studio:
         self.hass = hass
         self.entry = entry
         self.library = Library(hass)
+        self.profiles = Profiles(hass)
         self.bundled = None
         self.networks = {}
         self.blaster = {}
@@ -339,9 +346,12 @@ class Studio:
                 raise HomeAssistantError("learning_active")
             device.timed_out = False
             device.learned = None
+            device.capture = session = uuid4().hex
+            device.armed = False
+            device.deadline = time() + LEARN_SECONDS
 
             async def timeout(_now):
-                await self.stop_learning(device, timed_out=True)
+                await self.stop_learning(device, timed_out=True, session=session)
 
             device.cancel_timer = async_call_later(self.hass, LEARN_SECONDS, timeout)
             try:
@@ -350,16 +360,23 @@ class Studio:
                 if device.cancel_timer:
                     device.cancel_timer()
                     device.cancel_timer = None
+                device.deadline = None
                 raise
+            device.armed = True
         self.changed()
+        return session
 
-    async def stop_learning(self, device, *, timed_out=False):
+    async def stop_learning(self, device, *, timed_out=False, session=None):
         async with device.learn_lock:
-            if not device.cancel_timer:
+            if not device.cancel_timer or (
+                session is not None and device.capture != session
+            ):
                 return
             device.cancel_timer()
             device.cancel_timer = None
             device.timed_out = timed_out
+            device.deadline = None
+            device.armed = False
             if self.available(device):
                 try:
                     await self.publish(device, {"learn_ir_code": "OFF"})
@@ -394,10 +411,17 @@ class Studio:
                 return
         except ValueError:
             return
-        if device.cancel_timer:
+        if (
+            device.cancel_timer
+            and device.armed
+            and device.deadline
+            and time() <= device.deadline
+        ):
             device.cancel_timer()
             device.cancel_timer = None
+            device.armed = False
             device.learned = signal.as_dict()
+            device.deadline = None
             self.changed()
         if (receiver := device.entities.get("receiver")) is not None:
             receiver.receive(signal)
