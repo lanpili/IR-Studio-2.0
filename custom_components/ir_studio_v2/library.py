@@ -201,6 +201,11 @@ def import_document(source):
         value = json.loads(source)
     except (ValueError, RecursionError) as err:
         raise ValueError("invalid_import") from err
+    return normalize_document(value)
+
+
+def normalize_document(value):
+    """Validate decoded library data without applying the upload size limit."""
     if not isinstance(value, dict):
         raise ValueError("invalid_import")
     if "supportedController" in value:
@@ -266,6 +271,7 @@ class Library:
             serialize_in_event_loop=False,
         )
         self.lock = asyncio.Lock()
+        self.revision = uuid4().hex
         self.data = {
             "groups": {},
             "commands": {},
@@ -280,7 +286,7 @@ class Library:
             self.data = migrate_groups(data)
             self.data.setdefault("catalog_sources", {})
 
-    async def change(self, edit):
+    async def change(self, edit, *, verify=False):
         """Validate and save a complete update before exposing it to concurrent callers."""
         async with self.lock:
             updated = deepcopy(
@@ -289,4 +295,7 @@ class Library:
             updated["catalogs"] = self.data["catalogs"].copy()
             edit(updated)
             await self.store.async_save(updated)
+            if verify and await self.store.async_load() != updated:
+                raise ValueError("backup_write_failed")
             self.data = updated
+            self.revision = uuid4().hex

@@ -41,7 +41,7 @@ async def run():
         await expect(panel.get_by_text("Close curtain", exact=True)).to_be_visible()
         await expect(panel.get_by_text("Open & <test>", exact=True)).to_have_count(0)
         await panel.get_by_role("button", name="Send", exact=True).click()
-        await expect(panel.locator("#notice")).to_have_text("Done")
+        await expect(panel.locator("#notice")).to_contain_text("Published to MQTT")
         for language, heading in (
             ("zh-Hans", "共享指令"),
             ("zh-Hant", "共用指令"),

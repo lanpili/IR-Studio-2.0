@@ -21,7 +21,13 @@ class StudioRemote(MappedPower, RemoteEntity):
     """Resolve named actions inside this device and send them to one blaster."""
 
     async def async_send_command(self, command, **kwargs):
+        route = self.studio.route(self.device_key)
         async with self.lock:
+            if (
+                route.is_set()
+                or self.device_key not in self.studio.library.data["virtual"]
+            ):
+                raise HomeAssistantError("emitter_changed")
             record = self.record
             mappings = action_commands(self.studio.library.data, record)
             targets = [mappings.get(name_key(value)) for value in command]
@@ -37,5 +43,11 @@ class StudioRemote(MappedPower, RemoteEntity):
                 raise HomeAssistantError("invalid_signal")
             for index, key in enumerate(targets * repeat):
                 if index and delay:
-                    await asyncio.sleep(delay)
+                    try:
+                        async with asyncio.timeout(delay):
+                            await route.wait()
+                    except TimeoutError:
+                        pass
+                if route.is_set():
+                    raise HomeAssistantError("emitter_changed")
                 await self.send_command(key, emitter=record["device"])

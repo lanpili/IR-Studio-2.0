@@ -14,6 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service import async_register_admin_service
 
+from .backup import BackupView
 from .const import DOMAIN, MAX_IMPORT_BYTES, NAME, VERSION
 from .formats import flipper_commands, smartir_commands
 from .groups import (
@@ -29,7 +30,7 @@ from .groups import (
     require_command,
     resolve_group,
 )
-from .library import MAX_CATALOGS, MAX_COMMANDS, import_document
+from .library import BUNDLED_ID, MAX_CATALOGS, MAX_COMMANDS, import_document
 from .matching import catalog_signals
 from .runtime import CHANGED
 from .signals import Signal
@@ -43,6 +44,7 @@ COMMAND_REFERENCE = vol.All(str, vol.Length(min=1, max=201))
 async def register(hass):
     for command in (state, subscribe, mutate, export_library):
         websocket_api.async_register_command(hass, command)
+    hass.http.register_view(BackupView(get_studio, virtual_record))
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC, str(Path(__file__).parent / "panel"), False)]
     )
@@ -134,6 +136,7 @@ async def state(hass, connection, msg):
                     "deadline": device.deadline,
                     "timed_out": device.timed_out,
                     "excluded": device.key in data["excluded"],
+                    "last_send": studio.last_send.get(device.key),
                 }
                 for device in studio.blaster.values()
             ],
@@ -206,7 +209,9 @@ async def send_saved(studio, data, context):
             command = matches[0]
     if command is None:
         raise HomeAssistantError("command_unavailable")
-    await studio.send(data["device"], Signal.from_dict(command["signal"]), context)
+    return await studio.send(
+        data["device"], Signal.from_dict(command["signal"]), context
+    )
 
 
 def fit_library(data):
@@ -233,7 +238,7 @@ async def read_capture(studio, data, _context):
 
 
 async def test_learned(studio, data, context):
-    await studio.send(
+    return await studio.send(
         data["emitter"], Signal.from_dict(captured(studio, data)), context
     )
 
@@ -458,7 +463,12 @@ async def catalog_match(studio, data, _context):
         if data["climate"]
         else {}
     )
-    return await studio.profiles.match(captures, climate=data["climate"], local=local)
+    return await studio.profiles.match(
+        captures,
+        climate=data["climate"],
+        local=local,
+        detailed=data.get("detailed", False),
+    )
 
 
 def cached_profile(studio, key):
@@ -494,8 +504,10 @@ async def catalog_preview(studio, data, context):
         action = next(key for key in commands if key != "off")
     if action not in commands:
         raise ValueError("command_unavailable")
-    await studio.send(data["device"], Signal.from_dict(commands[action]), context)
-    return action
+    result = await studio.send(
+        data["device"], Signal.from_dict(commands[action]), context
+    )
+    return {**result, "action": action}
 
 
 async def catalog_install(studio, data, _context):
@@ -545,7 +557,10 @@ def virtual_record(studio, library, key, data, old):
         get_group(library, group)
         record["group"] = group
     if kind == "climate":
-        if data.get("catalog") not in studio.catalogs:
+        if (
+            data.get("catalog") != BUNDLED_ID
+            and data.get("catalog") not in library["catalogs"]
+        ):
             raise ValueError("invalid_catalog")
         record["catalog"] = data["catalog"]
     actions = dict(data.get("actions", {}))
@@ -593,14 +608,19 @@ def virtual_record(studio, library, key, data, old):
 
 async def save_virtual(studio, data, _context):
     key = data.get("id") or uuid4().hex
+    changed_emitter = False
 
     def edit(library):
+        nonlocal changed_emitter
         old = library["virtual"].get(key)
         if old is None and ("id" in data or len(library["virtual"]) >= 100):
             raise ValueError("device_unavailable" if "id" in data else "device_limit")
         library["virtual"][key] = virtual_record(studio, library, key, data, old)
+        changed_emitter = old is not None and old["device"] != data["device"]
 
     await studio.library.change(edit)
+    if changed_emitter:
+        studio.cancel_route(key)
     record = studio.library.data["virtual"][key]
     if "id" not in data and record["kind"] != "button":
         studio.platforms[record["kind"]](key, record)
@@ -618,7 +638,9 @@ async def virtual_action(studio, data, context):
     if record is None:
         raise ValueError("device_unavailable")
     command = action_commands(studio.library.data, record).get(name_key(data["action"]))
-    await send_saved(studio, {"device": record["device"], "command": command}, context)
+    return await send_saved(
+        studio, {"device": record["device"], "command": command}, context
+    )
 
 
 async def learn(studio, data, _context):
@@ -697,6 +719,7 @@ ACTIONS = {
         {
             vol.Required("captures"): vol.All([dict], vol.Length(min=1, max=5)),
             vol.Required("climate"): bool,
+            vol.Optional("detailed"): bool,
         },
     ),
     "catalog_preview": (

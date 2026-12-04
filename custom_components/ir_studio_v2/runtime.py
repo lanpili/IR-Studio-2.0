@@ -104,6 +104,8 @@ class Studio:
         self.blaster = {}
         self.by_topic = {}
         self.platforms = {}
+        self.routes = {}
+        self.last_send = {}
         self.connected = False
 
     async def prepare(self):
@@ -298,17 +300,35 @@ class Studio:
             and device.key not in self.library.data["excluded"]
         )
 
+    def route(self, key):
+        return self.routes.setdefault(key, asyncio.Event())
+
+    def cancel_route(self, key):
+        if (event := self.routes.pop(key, None)) is not None:
+            event.set()
+
+    @callback
+    def sync_restored(self, previous):
+        current = self.library.data
+        for key in current["virtual"].keys() - previous["virtual"].keys():
+            record = current["virtual"][key]
+            if record["kind"] != "button":
+                self.platforms[record["kind"]](key, record)
+            self.platforms["buttons"](key, record)
+        self.refresh_topics()
+        self.changed()
+
     def get_device(self, key):
         device = self.blaster.get(key)
         if device is None or not self.available(device):
             raise HomeAssistantError("device_unavailable")
         return device
 
-    async def publish(self, device, payload):
+    async def publish(self, device, payload, *, topic=None):
         if not self.available(device):
             raise HomeAssistantError("device_unavailable")
         await mqtt.async_publish(
-            self.hass, f"{device.topic}/set", json.dumps(payload), retain=False
+            self.hass, topic or f"{device.topic}/set", json.dumps(payload), retain=False
         )
 
     async def send(self, key, signal, context=None):
@@ -321,10 +341,23 @@ class Studio:
         if not entity_id:
             raise HomeAssistantError("emitter_unavailable")
         await infrared.async_send_command(self.hass, entity_id, signal, context=context)
+        return signal.delivery
+
+    @staticmethod
+    def send_target(device, status):
+        return {
+            "status": status,
+            "device": device.key,
+            "name": device.name,
+            "network": device.network,
+            "topic": f"{device.topic}/set",
+            "timestamp": time(),
+        }
 
     async def transmit(self, device, command):
         if not device.emitter:
             raise HomeAssistantError("emitter_unavailable")
+        target = self.send_target(device, "mqtt_published")
         try:
             signal = Signal(
                 command.get_raw_timings(), command.modulation, command.repeat_count
@@ -333,9 +366,21 @@ class Studio:
                 payload = signal.as_dict()
             else:
                 payload = to_tuya(signal)
-        except ValueError as err:
+            await self.publish(device, {device.emitter: payload}, topic=target["topic"])
+        except (ValueError, HomeAssistantError) as err:
+            self.last_send[device.key] = {
+                **target,
+                "status": "mqtt_send_failed",
+                "error": str(err),
+            }
+            self.changed()
+            if isinstance(err, HomeAssistantError):
+                raise
             raise HomeAssistantError(str(err)) from err
-        await self.publish(device, {device.emitter: payload})
+        if isinstance(command, Signal):
+            command.delivery = target
+        self.last_send[device.key] = target
+        self.changed()
 
     async def learn(self, key):
         device = self.get_device(key)
@@ -429,6 +474,7 @@ class Studio:
     async def remove_device(self, key):
         if key in self.library.data["virtual"]:
             await self.library.change(lambda data: data["virtual"].pop(key, None))
+            self.cancel_route(key)
         elif key in self.blaster or key not in self.library.data["excluded"]:
             if (device := self.blaster.get(key)) is not None and device.cancel_timer:
                 await self.stop_learning(device)

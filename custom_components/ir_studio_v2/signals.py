@@ -30,6 +30,7 @@ class Signal(InfraredCommand):
             raise ValueError("invalid_signal")
         super().__init__(modulation=modulation, repeat_count=repeat_count)
         self._timings = timings.copy()
+        self.delivery = None
 
     def get_raw_timings(self):
         return self._timings.copy()

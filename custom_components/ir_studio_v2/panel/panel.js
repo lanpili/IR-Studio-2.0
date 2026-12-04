@@ -30,6 +30,8 @@ class IRStudioPanel extends HTMLElement {
     });
     this.root.addEventListener("change", (event) => {
       if (event.target.id === "file") this.upload(event.target);
+      if (event.target.id === "backup-file") this.previewBackup(event.target);
+      if (event.target.id === "mapping-preset") this.updatePresetField();
       if (event.target.id === "quick-emitter") this.renderLibrary();
       if (event.target.name === "emitter" && this.learning?.mode === "match" && this.learning.results.length) {
         this.renderMatches();
@@ -140,9 +142,13 @@ class IRStudioPanel extends HTMLElement {
         </section>
         <section data-page="settings" hidden>
           <h2>${t("settings")}</h2>
-          <div class="card actions"><a href="/config/integrations">${t("setup")}</a>${b("import", "importFile")}${b("export", "export")}</div>
+          <div class="card stack">
+            <div class="actions"><a href="/config/integrations">${t("setup")}</a>${b("import", "importFile")}${b("export", "export")}</div>
+            <div class="actions">${b("backup_export", "backupExport", "", "primary")}${b("backup_restore", "backupRestore")}</div>
+          </div>
         </section>
         <input id="file" type="file" accept=".json,.ir,application/json" hidden>
+        <input id="backup-file" type="file" accept=".gz,.json,application/gzip,application/json" hidden>
       </main>
       <dialog id="dialog"></dialog>`;
     this.q("#dialog").addEventListener("close", () => this.closeDialog());
@@ -224,6 +230,9 @@ class IRStudioPanel extends HTMLElement {
       `<div class="row"><div><strong>${escape(device.name)}</strong>
         <small>${escape(device.network)} · ${escape(device.model || device.address)}</small>
         <details><summary>${this.t("deviceId")}</summary><code>${device.id}</code></details>
+        ${device.last_send ? `<small>${escape(this.t(device.last_send.status))} · ${escape(device.last_send.topic)}
+          · ${escape(new Date(device.last_send.timestamp * 1000).toLocaleTimeString(this.language))}
+          ${device.last_send.error ? ` · ${escape(this.t(device.last_send.error))}` : ""}</small>` : ""}
         </div><span class="status ${device.available ? "online" : ""}">${this.t(device.excluded ? "removed" : device.available ? "online" : "offline")}</span>
         ${device.excluded ? this.button("readd", "readd", device.id, "", !device.present) : ""}</div>`
     ).join("") : `<p class="muted">${this.t("noDevices")}</p>`);
@@ -404,23 +413,26 @@ class IRStudioPanel extends HTMLElement {
   async findMatches() {
     const session = this.learning;
     if (!session?.captures.length) return;
-    const results = await this.mutate("catalog_match", { captures: session.captures, climate: session.climate }, false);
-    if (results && this.learning === session) {
-      session.results = results;
+    this.update("#matches", `<p class="muted" role="status">${this.t("matchChecking")}</p>`);
+    const result = await this.mutate("catalog_match", { captures: session.captures, climate: session.climate, detailed: true }, false);
+    if (result && this.learning === session) {
+      session.matchStatus = result.status;
+      session.results = result.matches;
       this.renderMatches();
     }
   }
 
   renderMatches() {
-    const { results, tested, climate } = this.learning;
+    const { results, tested, climate, matchStatus } = this.learning;
+    const message = matchStatus && matchStatus !== "match_found" ? `<p role="status">${this.t(matchStatus)}</p>` : "";
     const selected = this.q("#learn-form").elements.emitter.value;
-    this.update("#matches", results.map((item) => `<div class="row"><div>
+    this.update("#matches", message + results.map((item) => `<div class="row"><div>
       <strong>${escape(item.brand)} · ${escape(item.models.join(", "))}</strong>
       <small>${escape(item.remote || item.id)}</small>
       <small>${item.matches.map((match) => `${escape(match.command)} · ${Math.round(match.score * 100)}%`).join(" / ")}</small>
       </div><div class="actions">${this.button("test_match", "test", item.id)}
       ${this.button("use_match", climate ? "confirmCreate" : "confirmImport", item.id, "primary", !selected || tested.get(item.id) !== selected)}</div></div>`
-    ).join("") || `<p class="muted">${this.t("noMatches")}</p>`);
+    ).join(""));
   }
 
   profileDialog(id) {
@@ -505,7 +517,8 @@ class IRStudioPanel extends HTMLElement {
           <div id="mapping-rows">${suggested.map((name) => this.mappingRow(name, codes[name], edit.group, true)).join("")}
           ${Object.entries(codes).filter(([key]) => !suggested.includes(key)).map(([name, code]) =>
             this.mappingRow(name, code, edit.group, false)).join("")}</div>
-          ${this.button("add_mapping", "addFunction")}`;
+          ${this.mappingPresets(edit.kind)}`;
+        this.updatePresetField();
       }
     } else {
       edit.draft = this.readMappings(form, false);
@@ -516,6 +529,49 @@ class IRStudioPanel extends HTMLElement {
     this.q("#virtual-mapping").hidden = stage === 1;
     this.q('[data-action="virtual_back"]').hidden = stage === 1;
     this.q("#virtual-submit").textContent = this.t(stage === 1 ? "next" : (edit.id ? "saveChanges" : "create"));
+  }
+
+  mappingPresets(kind) {
+    const options = [];
+    if (kind === "fan") options.push(["speed", "speedLevel"]);
+    if (kind === "light") options.push(["brightness", "brightnessLevel"]);
+    if (kind === "media_player") options.push(["source", "mediaInput"]);
+    options.push(["button", "nativeButton"], ["custom", "customMapping"]);
+    return `<div class="fields mapping-presets">
+      <label>${this.t("functionType")}<select id="mapping-preset">
+      ${options.map(([key, title]) => `<option value="${key}">${this.t(title)}</option>`).join("")}</select></label>
+      <div id="mapping-preset-field"></div>
+      <div>${this.button("add_mapping", "addFunction")}</div>
+    </div>`;
+  }
+
+  updatePresetField() {
+    const preset = this.q("#mapping-preset")?.value;
+    const target = this.q("#mapping-preset-field");
+    if (!target) return;
+    const percent = preset === "speed" || preset === "brightness";
+    target.innerHTML = preset === "custom" ? "" :
+      `<label>${this.t(percent ? "percentLevel" : "name")}<input id="mapping-preset-value" ${percent
+        ? 'type="number" min="1" max="100" step="1" value="50"' : 'maxlength="90"'}></label>`;
+  }
+
+  addMapping() {
+    const preset = this.q("#mapping-preset").value;
+    const field = this.q("#mapping-preset-value");
+    if (field && (!field.value.trim() || !field.checkValidity())) {
+      field.focus();
+      this.notice("mappingValueRequired", true);
+      return;
+    }
+    const action = field ? `${preset}:${field.value.trim()}` : "";
+    const container = this.q("#mapping-rows");
+    if (action && [...container.querySelectorAll("[data-mapping-name]")].some((input) =>
+      input.value.toLocaleLowerCase() === action.toLocaleLowerCase())) {
+      this.notice("command_exists", true);
+      return;
+    }
+    container.insertAdjacentHTML("beforeend", this.mappingRow(action, "", this.virtualEdit.group, false));
+    container.querySelector(".mapping:last-child select").focus();
   }
 
   readMappings(form, validate) {
@@ -569,6 +625,9 @@ class IRStudioPanel extends HTMLElement {
       return this.q("#file").click();
     }
     if (action === "export") return this.download(id);
+    if (action === "backup_export") return this.exportBackup();
+    if (action === "backup_restore") return this.q("#backup-file").click();
+    if (action === "backup_apply") return this.applyBackup();
     if (["new_group", "edit_group", "copy_group", "edit", "copy_command"].includes(action)) {
       return this.editDialog(action, id);
     }
@@ -587,6 +646,7 @@ class IRStudioPanel extends HTMLElement {
         session.collected = session.token;
         session.tested.clear();
         session.results = [];
+        session.matchStatus = null;
         this.update("#matches", "");
         this.tick();
       }
@@ -636,11 +696,7 @@ class IRStudioPanel extends HTMLElement {
     }
     if (action === "virtual") return this.virtualDialog(id);
     if (action === "virtual_back") return this.virtualStage(this.q("#virtual-wizard"), 1);
-    if (action === "add_mapping") {
-      this.q("#mapping-rows").insertAdjacentHTML("beforeend", this.mappingRow("", "", this.virtualEdit.group, false));
-      this.q("#mapping-rows .mapping:last-child input").focus();
-      return;
-    }
+    if (action === "add_mapping") return this.addMapping();
     if (action === "remove_mapping") return button.closest(".mapping").remove();
     if (action === "test_mapping") {
       const command = button.closest(".mapping").querySelector("[data-mapping-command]").value;
@@ -695,6 +751,83 @@ class IRStudioPanel extends HTMLElement {
     }
   }
 
+  showSend(result) {
+    this.notice(`${this.t(result.status)} · ${result.name} · ${result.network} · ${result.topic}`);
+  }
+
+  async backupRequest(action, file, token) {
+    const headers = file ? { "Content-Type": "application/octet-stream", ...(token ? { "X-IR-Studio-Preview": token } : {}) } : {};
+    const init = file ? { method: "POST", body: file, headers } : {};
+    const path = `/api/${domain}/backup${action ? `?action=${action}` : ""}`;
+    const response = this.client.fetchWithAuth
+      ? await this.client.fetchWithAuth(path, init)
+      : await fetch(path, { ...init, headers: { ...headers,
+          Authorization: `Bearer ${this.client.auth.data.access_token}` } });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || "backupInvalid");
+    }
+    return response;
+  }
+
+  async exportBackup() {
+    try {
+      const response = await this.backupRequest();
+      this.saveFile(await response.blob(), "ir-studio-backup.json.gz");
+    } catch (error) {
+      this.notice(error.message, true);
+    }
+  }
+
+  async previewBackup(input) {
+    const file = input.files[0];
+    input.value = "";
+    if (!file || this.pending) return;
+    this.pending = true;
+    try {
+      const response = await this.backupRequest("preview", file);
+      const report = await response.json();
+      this.restoreBackup = { file, token: report.token };
+      const counts = Object.entries(report.added).map(([key, count]) =>
+        `<li>${escape(this.t(`backup_${key}`))} ${count}</li>`).join("");
+      const conflicts = report.conflicts.map(({ kind, id }) =>
+        `<li>${escape(this.t(`backup_${kind}`))} · <code>${escape(id)}</code></li>`).join("");
+      const missing = report.missing_emitters.map(({ name, emitter }) =>
+        `<li>${escape(name)} · <code>${escape(emitter)}</code></li>`).join("");
+      this.showDialog("backupPreview", `<p>${this.t("backupMergeHint")}</p><ul>${counts}</ul>
+        ${conflicts ? `<h3>${this.t("backupConflicts")} (${report.conflict_count})</h3><ul>${conflicts}</ul>` : ""}
+        ${missing ? `<h3>${this.t("backupMissing")}</h3><ul>${missing}</ul>` : ""}
+        <div class="actions">${this.button("backup_export", "backupExport")}${this.button("backup_apply", "backupApply", "", "primary", report.conflict_count > 0)}</div>`);
+    } catch (error) {
+      this.notice(error.message, true);
+    } finally {
+      this.pending = false;
+    }
+  }
+
+  async applyBackup() {
+    if (this.pending || !this.restoreBackup) return;
+    this.pending = true;
+    try {
+      const { file, token } = this.restoreBackup;
+      await this.backupRequest("restore", file, token);
+      this.restoreBackup = null;
+      this.q("#dialog").close();
+      this.notice("backupApplied");
+      await this.refresh();
+    } catch (error) {
+      this.notice(error.message, true);
+    } finally {
+      this.pending = false;
+    }
+  }
+
+  saveFile(blob, name) {
+    const href = URL.createObjectURL(blob);
+    Object.assign(document.createElement("a"), { href, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
   async mutate(action, data, refresh = true) {
     if (this.pending) return null;
     this.pending = true;
@@ -702,7 +835,8 @@ class IRStudioPanel extends HTMLElement {
     try {
       const result = await this.client.callWS({ type: domain + "/mutate", action, data });
       if (refresh) {
-        this.notice("notice");
+        if (result?.status === "mqtt_published") this.showSend(result);
+        else this.notice("notice");
         await this.refresh();
       }
       return result ?? true;
@@ -732,10 +866,8 @@ class IRStudioPanel extends HTMLElement {
   async download(group) {
     try {
       const data = await this.client.callWS({ type: domain + "/export", ...(group ? { group } : {}) });
-      const href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
       const name = group ? this.snapshot.groups.find((item) => item.id === group)?.name : "ir-studio-v2-library";
-      Object.assign(document.createElement("a"), { href, download: `${name || "ir-studio-v2"}.json` }).click();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
+      this.saveFile(new Blob([JSON.stringify(data)], { type: "application/json" }), `${name || "ir-studio-v2"}.json`);
     } catch (error) {
       this.notice(error.message, true);
     }

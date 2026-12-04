@@ -88,8 +88,19 @@ async def run():
                         service_data={"command": "0" * 32, "device": "0" * 32},
                         failure="Unauthorized",
                     )
+                credentials = {"Authorization": f"Bearer {tokens['access_token']}"}
+                async with session.get(
+                    f"{BASE}/api/{DOMAIN}/backup", headers=credentials
+                ) as response:
+                    assert response.status in (401, 403), response.status
+                async with session.post(
+                    f"{BASE}/api/{DOMAIN}/backup?action=preview",
+                    headers=credentials,
+                    data=b"{}",
+                ) as response:
+                    assert response.status in (401, 403), response.status
                 print(
-                    "PASS non-admin blocked from library, subscriptions, writes and send service"
+                    "PASS non-admin blocked from library, send and full backup endpoints"
                 )
             finally:
                 await admin.call("config/auth/delete", user_id=user)

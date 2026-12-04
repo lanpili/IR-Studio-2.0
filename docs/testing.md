@@ -1,5 +1,11 @@
 # 测试记录
 
+## Beta.4
+
+在隔离的 HA Core 2026.12.0、Mosquitto 与 Chromium 上增加完整备份及恢复、精确 MQTT 目标、换绑取消和向导预设测试。覆盖超过旧 3.5 MB 上限的备份、中途修改导致预检失效、冲突时不写入、缺失发射器的恢复、普通账户访问控制及设备映射测试。码库另用固定快照和模拟下载失败检查缓存、短信号、离线和无匹配状态。
+
+在原有烟雾测试后运行 `tests/beta4_smoke.py` 和 `tests/beta4_panel_smoke.py`。`tests/profile_diagnostics_smoke.py` 在安装 HA Core 依赖的隔离容器运行，挂载 SmartIR 快照至 `/smartir`。
+
 ## Beta.3
 
 新增自动化检查在隔离的 HA Core 2026.12.0 和 Mosquitto 上运行。测试包含：

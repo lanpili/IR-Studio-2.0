@@ -3,8 +3,9 @@
 import asyncio
 import gzip
 import json
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
+from time import monotonic
 from urllib.parse import quote
 
 from aiohttp import ClientError, ClientTimeout
@@ -18,6 +19,8 @@ from .matching import catalog_signals, fingerprints, verify
 
 DATA = Path(__file__).with_name("catalog")
 MAX_PROFILE_BYTES = 3_000_000
+CACHE_ENTRIES = 16
+CACHE_SECONDS = 300
 SOURCE_REPOS = {"smartir": "smartHomeHub/SmartIR", "flipper": "Lucaslhm/Flipper-IRDB"}
 ALIASES = {
     "daikin": "大金 ダイキン",
@@ -46,6 +49,7 @@ class Profiles:
         self.lock = asyncio.Lock()
         self.data = None
         self.index = None
+        self.cache = OrderedDict()
 
     async def load(self, *, matching=False):
         async with self.lock:
@@ -123,6 +127,10 @@ class Profiles:
         index = await self.load()
         if (row := index["profiles"].get(key)) is None:
             raise ValueError("invalid_catalog")
+        cached = self.cache.get(key)
+        if not refresh and cached and cached[0] > monotonic():
+            self.cache.move_to_end(key)
+            return self.public(key, row), cached[1]
         source = row["source"]
         revision = index["revisions"][source]
         base = f"https://raw.githubusercontent.com/{SOURCE_REPOS[source]}"
@@ -142,6 +150,10 @@ class Profiles:
             )
         except (TypeError, ValueError, RecursionError, OverflowError) as err:
             raise ValueError("invalid_catalog") from err
+        self.cache[key] = (monotonic() + CACHE_SECONDS, result)
+        self.cache.move_to_end(key)
+        while len(self.cache) > CACHE_ENTRIES:
+            self.cache.popitem(last=False)
         return self.public(key, row), result
 
     @staticmethod
@@ -159,7 +171,10 @@ class Profiles:
             else smartir_commands(document)
         )
 
-    async def match(self, captures, *, climate, local):
+    async def match(self, captures, *, climate, local, detailed=False):
+        incomplete = any(len(capture["timings"]) < 12 for capture in captures)
+        if incomplete and detailed:
+            return {"status": "match_incomplete", "matches": [], "failed": 0}
         index = await self.load(matching=True)
         tables = self.index["climate" if climate else "general"]
         maps = []
@@ -193,19 +208,31 @@ class Profiles:
                 )
                 if all(results):
                     return {**self.public(key, row), "matches": results}
-            except (ValueError, HomeAssistantError):
-                return None
+            except HomeAssistantError:
+                return "download"
+            except ValueError:
+                return "invalid"
             return None
 
-        results = [
-            item
-            for item in await asyncio.gather(*(candidate(key) for key in ranked))
-            if item
-        ]
-        return sorted(
-            results,
+        checked = await asyncio.gather(*(candidate(key) for key in ranked))
+        results = sorted(
+            (item for item in checked if isinstance(item, dict)),
             key=lambda item: (
                 -sum(match["score"] for match in item["matches"]),
                 item["id"],
             ),
         )[:8]
+
+        if not detailed:
+            return results
+        failed = checked.count("download")
+        invalid = checked.count("invalid")
+        if failed:
+            status = "match_download_failed"
+        elif invalid:
+            status = "match_profile_invalid"
+        elif results:
+            status = "match_found"
+        else:
+            status = "match_no_match"
+        return {"status": status, "matches": results, "failed": failed + invalid}
