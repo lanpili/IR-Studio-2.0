@@ -1,10 +1,12 @@
 {
   "domain": "ir_studio_v2",
   "name": "IR Studio 2.0",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "config_flow": true,
   "dependencies": ["frontend", "infrared", "mqtt", "websocket_api"],
-  "documentation": "https://www.home-assistant.io/integrations/infrared/",
+  "documentation": "https://github.com/lanpili/IR-Studio-2.0",
+  "issue_tracker": "https://github.com/lanpili/IR-Studio-2.0/issues",
+  "codeowners": ["@lanpili"],
   "integration_type": "hub",
   "iot_class": "local_push"
 }
