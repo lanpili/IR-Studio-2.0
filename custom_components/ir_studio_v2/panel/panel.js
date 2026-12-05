@@ -32,7 +32,10 @@ class IRStudioPanel extends HTMLElement {
       if (event.target.id === "file") this.upload(event.target);
       if (event.target.id === "backup-file") this.previewBackup(event.target);
       if (event.target.id === "mapping-preset") this.updatePresetField();
-      if (event.target.id === "quick-emitter") this.renderLibrary();
+      if (event.target.id === "quick-emitter") {
+        this.quickEmitter = event.target.value;
+        this.renderLibrary();
+      }
       if (event.target.name === "emitter" && this.learning?.mode === "match" && this.learning.results.length) {
         this.renderMatches();
       }
@@ -145,6 +148,7 @@ class IRStudioPanel extends HTMLElement {
           <div class="card stack">
             <div class="actions"><a href="/config/integrations">${t("setup")}</a>${b("import", "importFile")}${b("export", "export")}</div>
             <div class="actions">${b("backup_export", "backupExport", "", "primary")}${b("backup_restore", "backupRestore")}</div>
+            <div id="readd-device" hidden>${b("readd_dialog", "readd")}</div>
           </div>
         </section>
         <input id="file" type="file" accept=".json,.ir,application/json" hidden>
@@ -182,8 +186,16 @@ class IRStudioPanel extends HTMLElement {
     }
   }
 
+  visibleDevices() {
+    return (this.snapshot?.devices || []).filter(({ present, excluded }) => present && !excluded);
+  }
+
+  readdableDevices() {
+    return this.snapshot.devices.filter(({ present, excluded }) => present && excluded);
+  }
+
   selectable(capability) {
-    return (this.snapshot?.devices || []).filter((device) => !device.excluded && device[capability] && device.present)
+    return this.visibleDevices().filter((device) => device[capability])
       .sort((a, b) => Number(b.available) - Number(a.available) || a.name.localeCompare(b.name));
   }
 
@@ -192,7 +204,7 @@ class IRStudioPanel extends HTMLElement {
     return this.options(devices.map((device) => ({
       id: device.id,
       name: `${device.name} · ${device.network}${device.available ? "" : ` · ${this.t("offline")}`}`,
-    })).concat(selected && !devices.some(({ id }) => id === selected) ? [{ id: selected, name: this.t("offline") }] : []), selected);
+    })), selected);
   }
 
   options(items, selected = "") {
@@ -204,11 +216,11 @@ class IRStudioPanel extends HTMLElement {
     if (!this.snapshot) return;
     this.root.querySelectorAll("[data-page]").forEach((view) => { view.hidden = view.dataset.page !== this.page; });
     this.root.querySelectorAll('nav button').forEach((button) => button.setAttribute("aria-pressed", button.dataset.id === this.page));
-    const { devices, connected, networks, groups, virtual } = this.snapshot;
+    const { connected, networks, groups, virtual } = this.snapshot;
     this.q("#broker").textContent =
       `${this.t(connected ? "mqttOnline" : "mqttOffline")} · ${this.t("networks")} ${Object.keys(networks).length}`;
     if (this.page === "overview") {
-      this.update("#overview", [["devices", devices.filter(({ excluded }) => !excluded).length],
+      this.update("#overview", [["devices", this.visibleDevices().length],
         ["library", groups.length], ["virtual", Object.keys(virtual).length]].map(([key, count]) =>
         `<article class="card metric"><h2>${this.t(key)}</h2><strong>${count}</strong>
           ${this.button("page", "view", key)}</article>`).join(""));
@@ -220,12 +232,14 @@ class IRStudioPanel extends HTMLElement {
       this.renderCatalogs();
     } else if (this.page === "virtual") {
       this.renderVirtual();
+    } else if (this.page === "settings") {
+      this.q("#readd-device").hidden = !this.readdableDevices().length;
     }
     this.tick();
   }
 
   renderDevices() {
-    const { devices } = this.snapshot;
+    const devices = this.visibleDevices();
     this.update("#devices", devices.length ? devices.map((device) =>
       `<div class="row"><div><strong>${escape(device.name)}</strong>
         <small>${escape(device.network)} · ${escape(device.model || device.address)}</small>
@@ -233,18 +247,27 @@ class IRStudioPanel extends HTMLElement {
         ${device.last_send ? `<small>${escape(this.t(device.last_send.status))} · ${escape(device.last_send.topic)}
           · ${escape(new Date(device.last_send.timestamp * 1000).toLocaleTimeString(this.language))}
           ${device.last_send.error ? ` · ${escape(this.t(device.last_send.error))}` : ""}</small>` : ""}
-        </div><span class="status ${device.available ? "online" : ""}">${this.t(device.excluded ? "removed" : device.available ? "online" : "offline")}</span>
-        ${device.excluded ? this.button("readd", "readd", device.id, "", !device.present) : ""}</div>`
+        </div><span class="status ${device.available ? "online" : ""}">${this.t(device.available ? "online" : "offline")}</span></div>`
     ).join("") : `<p class="muted">${this.t("noDevices")}</p>`);
+  }
+
+  readdDialog() {
+    const devices = this.readdableDevices();
+    if (!devices.length) return;
+    this.showDialog("readd", devices.map((device) =>
+      `<div class="row"><div><strong>${escape(device.name)}</strong><small>${escape(device.network)}</small></div>
+        ${this.button("readd", "readd", device.id)}</div>`
+    ).join(""));
   }
 
   renderLibrary() {
     if (!this.snapshot) return;
     const select = this.q("#quick-emitter");
-    const previous = select.value || this.quickEmitter || this.selectable("send").find((device) => device.available)?.id || "";
-    this.update("#quick-emitter", this.deviceOptions("send", previous));
-    select.value = previous;
-    this.quickEmitter = previous;
+    const emitters = this.selectable("send");
+    const previous = this.quickEmitter ?? emitters.find((device) => device.available)?.id;
+    this.quickEmitter = emitters.some(({ id }) => id === previous) ? previous : "";
+    this.update("#quick-emitter", this.deviceOptions("send", this.quickEmitter));
+    select.value = this.quickEmitter;
     const canSend = this.selectable("send").some((device) => device.id === previous && device.available);
     const query = this.q("#search").value.trim().toLocaleLowerCase();
     const { groups, commands } = this.snapshot;
@@ -296,7 +319,7 @@ class IRStudioPanel extends HTMLElement {
   }
 
   renderVirtual() {
-    const devices = new Map(this.snapshot.devices.map((device) => [device.id, device]));
+    const devices = new Map(this.visibleDevices().map((device) => [device.id, device]));
     this.update("#virtual", Object.entries(this.snapshot.virtual).map(([id, item]) => {
       const device = devices.get(item.device);
       return `<div class="row"><div><strong>${escape(item.name)}</strong>
@@ -620,6 +643,11 @@ class IRStudioPanel extends HTMLElement {
     }
     if (action === "refresh") return this.refresh();
     if (action === "close_dialog") return this.q("#dialog").close();
+    if (action === "readd_dialog") return this.readdDialog();
+    if (action === "readd") {
+      if (await this.mutate("readd", { device: id })) this.q("#dialog").close();
+      return;
+    }
     if (action === "import") {
       this.importGroup = id;
       return this.q("#file").click();
@@ -708,7 +736,7 @@ class IRStudioPanel extends HTMLElement {
       return this.mutate("catalog_preview", { catalog: fields.catalog.value, device: fields.device.value, action: "off" });
     }
     if (["delete", "delete_group", "delete_catalog"].includes(action) && !window.confirm(this.t("deleteConfirm"))) return;
-    const data = { readd: { device: id }, delete: { command: id }, delete_group: { group: id },
+    const data = { delete: { command: id }, delete_group: { group: id },
       delete_catalog: { catalog: id }, send: { device: this.q("#quick-emitter").value, command: id } }[action];
     if (data) await this.mutate(action, data);
   }
