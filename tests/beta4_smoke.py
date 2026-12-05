@@ -31,7 +31,7 @@ async def restore(session, document, action="preview", token=None):
     raw = json.dumps(document, separators=(",", ":")).encode()
     headers = {"X-IR-Studio-Preview": token} if token else {}
     async with session.post(
-        f"{URL}?action={action}", data=gzip.compress(raw), headers=headers
+        f"{URL}?action={action}", data=gzip.compress(raw, mtime=0), headers=headers
     ) as response:
         return response.status, await response.json()
 
@@ -94,7 +94,7 @@ async def run():
                 }
             ]
             assert vuid not in (await api.state())["virtual"]
-            await api.mutate("edit_group", name="Preview changed")
+            await api.mutate("edit_group", name=f"Preview changed {vuid}")
             status, stale = await restore(
                 session, baseline, "restore", preview["token"]
             )

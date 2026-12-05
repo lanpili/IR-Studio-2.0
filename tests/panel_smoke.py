@@ -40,7 +40,10 @@ async def run():
         await panel.get_by_role("searchbox").fill("close")
         await expect(panel.get_by_text("Close curtain", exact=True)).to_be_visible()
         await expect(panel.get_by_text("Open & <test>", exact=True)).to_have_count(0)
-        await panel.get_by_role("button", name="Send", exact=True).click()
+        command = panel.locator("#commands .row").filter(
+            has=page.get_by_text("Close curtain", exact=True)
+        )
+        await command.get_by_role("button", name="Send", exact=True).click()
         await expect(panel.locator("#notice")).to_contain_text("Published to MQTT")
         for language, heading in (
             ("zh-Hans", "共享指令"),
@@ -57,9 +60,44 @@ async def run():
         assert await panel.locator("main").evaluate(
             "(node) => node.scrollWidth <= node.clientWidth"
         )
+        await panel.get_by_role("button", name="IR devices", exact=True).first.click()
+        device_name = "renamed/remote"
+        device_row = panel.locator("#devices").get_by_text(device_name, exact=True)
+        await expect(device_row).to_be_visible()
+        await panel.evaluate(
+            """async (panel, name) => {
+                const { location_name } = await panel.client.callApi("GET", "config");
+                if (location_name !== "IR Studio 2.0 test") throw Error("Isolation required");
+                const device = panel.snapshot.devices.find(({ name: shown }) => shown === name);
+                const entries = await panel.client.callWS({ type: "config/device_registry/list" });
+                const entry = entries.find(({ identifiers }) => identifiers.some(
+                    ([domain, id]) => domain === "ir_studio_v2" && id === device.id
+                ));
+                await panel.client.callWS({ type: "config/device_registry/remove", device_id: entry.id });
+            }""",
+            device_name,
+        )
+        await expect(device_row).to_have_count(0)
+        await expect(
+            panel.locator("#devices").get_by_text("shared-name", exact=True)
+        ).to_be_visible()
+        await panel.get_by_role(
+            "button", name="Shared commands", exact=True
+        ).first.click()
+        await expect(
+            panel.locator("#quick-emitter option").filter(has_text=device_name)
+        ).to_have_count(0)
+        await panel.get_by_role("button", name="Settings", exact=True).click()
+        await panel.get_by_role("button", name="Add again", exact=True).click()
+        dialog = panel.get_by_role("dialog")
+        await expect(dialog.get_by_text(device_name, exact=True)).to_be_visible()
+        await dialog.get_by_role("button", name="Add again", exact=True).click()
+        await expect(dialog).not_to_be_visible()
+        await panel.get_by_role("button", name="IR devices", exact=True).first.click()
+        await expect(device_row).to_be_visible()
         assert not errors, errors
         print(
-            "PASS actual HA panel, escaped command text, search, send, four locales and mobile width"
+            "PASS actual HA panel, escaped command text, search, send, four locales, mobile width, removal and re-add"
         )
         await browser.close()
 
