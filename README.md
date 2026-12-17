@@ -1,19 +1,19 @@
 # IR Studio 2.0
 
-独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.7**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
+独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.8**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
 
 ## 通过 HACS 安装
 
 1. 打开 Home Assistant 侧栏的 **HACS**，点右上角 **⋮ → 自定义仓库**。
 2. 添加仓库 `https://github.com/lanpili/IR-Studio-2.0`，类别选择 **集成（Integration）**。
-3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.7`。如果只显示默认分支，可以选择 `main`。
+3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.8`。如果只显示默认分支，可以选择 `main`。
 4. 重启 Home Assistant。确认 HA 的 MQTT 集成已连接到 Zigbee2MQTT 使用的 Broker，再前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0**。
 
 [用 My Home Assistant 在 HACS 中打开仓库](https://my.home-assistant.io/redirect/hacs_repository/?owner=lanpili&repository=IR-Studio-2.0&category=integration)
 
 ## 手动安装
 
-1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.7) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
+1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.8) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
 2. 重启 Home Assistant。确认 **MQTT** 集成已连接到 Zigbee2MQTT 使用的 Broker。
 3. 前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0** 并完成配置。
 4. 管理员可在侧栏打开 **IR Studio 2.0**。桥接网络通过保留的 `<base_topic>/bridge/devices` 清单发现，支持自定义及多级主题。MQTT 用户需要能订阅 `#`，并能向对应设备的 `<base_topic>/<friendly_name>/set` 发布消息。
@@ -30,6 +30,15 @@
 - **虚拟设备**。支持空调、窗帘与百叶窗、风扇、照明、电视或其他媒体播放器、开关、按钮、遥控器与自定义遥控器。创建时必须选择一台发射器。编辑时可更换发射器并保留实体 ID。操作只发往指定设备，指定设备离线时实体不可用。多个虚拟设备可以复用同一共享分组，并可各自绑定不同发射器。
 - **功能映射**。普通动作在向导中选择。如需增加自定义动作，可自定义功能名并按需勾选独立按钮，`speed:50` 表示风扇 50% 档，`brightness:50` 表示灯光 50% 档，`source:HDMI` 表示媒体输入。虚拟遥控器可以按名称调用任意映射或所选分组中的指令。
 - **HomeKit**。通过 HA 的 **HomeKit Bridge** 选中所需实体再配对。支持范围取决于 HA 原生实体及其映射功能。红外设备状态为推定状态，空调设定温度对齐到码库里的实际档位。
+
+## Beta.8 冷暖风扇（Climate）
+
+1. 使用完整的 [Dyson HP10 红外文件](https://raw.githubusercontent.com/Lucaslhm/Flipper-IRDB/677dcea60a8bcfb4071062bbb6bf518768505628/Air_Purifiers/Dyson/Dyson_HotCool_HP10.ir)。已导入 10 条指令可直接复用现有组。打开 **虚拟设备 → 创建设备**，选择 **冷暖风扇（Climate）**、单台发射器和指令组。也可从文件导入时选择新设备并手动选择该类型。原有 fan 实体不会被替换，建议只将新 climate 桥接到苹果家庭。
+2. 可绑定 HA 室温传感器。传感器只提供室温，不会自动开关加热。不可用或未绑定时不填充室温。冷暖风扇无需传统空调档案，只生成一个 climate 实体。电源、冷风、风量加减和温度加减为必填映射。自动风量、摆风及夜间预设按实际映射提供。
+3. 打开 **手动校准**，按实机填写模式、制热设定值、风速和开关状态。留空表示未知。校准本身不发送指令。单向红外不能验证执行结果，重启、离线或修改绑定后请重新校准。使用原装遥控器、共享库试发或怀疑丢码时也请重新核对。
+4. HP10 仅有 Fan+ 和 Fan-。遥控器按一下发送一步。校准后可按差值调节 1–10 档；低、中、高表示 1–3、4–7、8–10 档，跨区目标分别为 1、5、10 档。同区请求不重复发送。自动风量后无法推断实际档位，需校准才能再指定档位。未校准仍可用卡片直接单步操作。
+5. 制热设定按 1°C 步进，界面范围 1–37°C，请核对本机限制。单次最多 10 步，间隔至少 450 ms。HP10 样本没有独立制热键。仅当确认实机按升温键能进入制热并升高 1°C 时，才勾选该行为。否则请先在实机进入制热再校准。冷风为送风，不能降低室温。
+6. 在 HA 原生 HomeKit Bridge 选择新 climate 实体。苹果端展示取决于配件类型和客户端。原生 HeaterCooler 未提供单独的送风、夜间或信息键，这些功能请用 IR Studio 卡片。自动模式和未校准状态下，苹果风速滑块可能保留旧值。
 
 ## Beta.7 单主实体与遥控器
 

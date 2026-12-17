@@ -50,6 +50,12 @@
     },
     "emitter_unavailable": {
       "message": "送信機を利用できません。"
+    },
+    "calibrate_first": {
+      "message": "現在のモードを確認して校正してください。暖房には専用キーまたは昇温キーの確認が必要です。"
+    },
+    "burst_limit": {
+      "message": "一度に送信できるのは10段階までです。"
     }
   }
 }

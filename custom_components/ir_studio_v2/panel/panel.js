@@ -1,15 +1,16 @@
-import { local, guess } from "./remote.js?v=2.0.0-beta.7";
+import { local, guess } from "./remote.js?v=2.0.0-beta.8";
 import { translate } from "./i18n.js";
 
 const domain = "ir_studio_v2";
 const pages = ["overview", "devices", "library", "catalogs", "virtual", "settings"];
-const kinds = ["climate", "cover", "fan", "light", "media_player", "switch", "button", "remote", "custom"];
+const kinds = ["climate", "thermal", "cover", "fan", "light", "media_player", "switch", "button", "remote", "custom"];
 const standard = {
   cover: ["open", "close", "stop"], fan: ["on", "off", "power_toggle", "oscillate_on", "oscillate_off", "fan_up", "fan_down", "temperature_up", "temperature_down", "cool", "auto", "oscillate_toggle", "night_toggle", "info"],
   light: ["on", "off"], switch: ["on", "off"],
   media_player: ["on", "off", "mute", "volume_up", "volume_down", "play", "pause", "stop", "next", "previous"],
   remote: ["on", "off"],
 };
+standard.thermal = ["power_toggle","cool","heat","fan_up","fan_down","temperature_up","temperature_down","auto","oscillate_toggle","night_toggle","info"];
 const required = { cover: ["open", "close"], light: ["on", "off"], switch: ["on", "off"] };
 const catalogKinds = ["climate", "general", "tv", "fan", "projector", "audio", "light", "cover", "set_top_box", "other"];
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -328,9 +329,38 @@ class IRStudioPanel extends HTMLElement {
       const device = devices.get(item.device);
       return `<div class="row"><div><strong>${escape(item.name)}</strong>
       <small>${this.t(item.kind)} · ${escape(device ? `${device.name} · ${device.network}` : this.t("offline"))}</small></div>
+      ${item.kind === "thermal" ? this.button("calibrate","calibrate",id) : ""}
       ${item.kind === "button" ? "" : this.button("open_remote","remoteTitle",id)}
       ${this.button("virtual", "edit", id)}</div>`;
     }).join("") || `<p class="muted">${this.t("noneVirtual")}</p>`);
+  }
+
+  thermalFields(item={}) {
+    const sensors = Object.entries(this.client.states)
+      .filter(([id,state])=>id.startsWith("sensor.") && ["°C","°F","K"].includes(state.attributes.unit_of_measurement))
+      .map(([id,state])=>({id,name:(state.attributes.friendly_name || id)+" · "+id}));
+    if(item.sensor&&!sensors.some(s=>s.id===item.sensor))sensors.push({id:item.sensor,name:item.sensor});
+    return `<div data-thermal hidden class="stack">
+      <label>${this.t("roomSensor")}<select name="sensor">${this.options(sensors,item.sensor)}</select></label>
+      <label><input type="checkbox" name="heat_step" ${item.heat_step?"checked":""}> ${this.t("heatStep")}</label>
+      <small>${this.t("thermalHint")}</small></div>`;
+  }
+
+  calibration(id) {
+    const record=this.snapshot.virtual[id];
+    const state=Object.values(this.client.states).find(s=>s.attributes.ir_studio_id===id);
+    const a=state?.attributes||{};
+    const field=(name,key,values,value,required=false)=>`<label>${this.t(key)}<select name="${name}" ${required?"required":""}>
+      ${this.options(values.map(([id,k])=>({id,name:this.t(k)})),value)}</select></label>`;
+    const temp=a.temperature==null?"":Math.round(this.client.config.unit_system.temperature==="°F"?(a.temperature-32)*5/9:a.temperature);
+    this.showDialog("calibrate",`<form class="stack" id="calibration" data-id="${id}">
+      <small>${this.t("observed")}</small>
+      ${field("mode","observedMode",[["off","off"],["fan_only","cool"],["heat","heat"]],state?.state,true)}
+      <label>${this.t("observedTemp")}<input name="temperature" type="number" min="1" max="37" step="1" value="${temp}"></label>
+      ${field("speed","observedFan",Array.from({length:10},(_,i)=>[String(i+1),String(i+1)]).concat(record.actions.auto?[["auto","auto"]]:[]),a.estimated_fan_level?String(a.estimated_fan_level):a.fan_mode)}
+      ${record.actions.oscillate_toggle?field("swing","oscillate_toggle",[["on","on"],["off","off"]],a.swing_mode):""}
+      ${record.actions.night_toggle?field("night","night_toggle",[["sleep","on"],["none","off"]],a.preset_mode):""}
+      <button class="primary" type="submit">${this.t("calibrate")}</button></form>`);
   }
 
   openRemote(id) {
@@ -538,6 +568,7 @@ class IRStudioPanel extends HTMLElement {
          <label>${this.t("type")}<select name="kind" ${id ? "disabled" : ""}>${this.options(kinds.map((value) =>
             ({ id: value, name: this.t(value) })), kind)}</select></label>
          <label>${this.t("emitter")}<select name="device" required>${this.deviceOptions("send", item?.device || selectedEmitter)}</select></label>
+         ${this.thermalFields(item||{})}
          <label id="virtual-group">${this.t("group")}<select name="group">${this.options(this.snapshot.groups, item?.group)}</select></label>
          <label id="virtual-catalog">${this.t("profile")}<select name="catalog">${this.options(this.snapshot.catalogs, item?.catalog || selectedCatalog)}</select></label>
          <label id="virtual-subtype">${this.t("subtype")}<select name="subtype"></select></label>
@@ -555,6 +586,7 @@ class IRStudioPanel extends HTMLElement {
   virtualOptions(form) {
     const kind = form.elements.kind.value;
     const climate = kind === "climate";
+    form.querySelector("[data-thermal]").hidden=kind!=="thermal";
     this.q("#virtual-group").hidden = climate;
     this.q("#virtual-catalog").hidden = !climate;
     form.elements.group.disabled = climate;
@@ -576,7 +608,7 @@ class IRStudioPanel extends HTMLElement {
       <label>${this.t("functionName")}<input data-mapping-name value="${escape(action)}" maxlength="100" ${fixed ? "readonly" : "required"}></label>
       <label>${this.t("command")}<select data-mapping-command ${required[this.virtualEdit.kind]?.includes(action) ? "required" : ""}>
         ${this.options(options, command)}</select></label>
-      ${this.virtualEdit.kind==="button"?"":`<label><input type="checkbox" data-expose ${(this.virtualEdit.buttons || Object.keys(this.virtualEdit.record.button_ids||{})).includes(action)?"checked":""}> ${this.t("expose")}</label>`}
+      ${["button","thermal"].includes(this.virtualEdit.kind)?"":`<label><input type="checkbox" data-expose ${(this.virtualEdit.buttons || Object.keys(this.virtualEdit.record.button_ids||{})).includes(action)?"checked":""}> ${this.t("expose")}</label>`}
       ${this.button("test_mapping", "test")}
       ${fixed ? "" : this.button("remove_mapping", "remove", "", "danger")}
     </div>`;
@@ -697,6 +729,9 @@ class IRStudioPanel extends HTMLElement {
     if (!actions) return;
     const data = toData(form);
     data.kind = this.virtualEdit.kind;
+    if(data.kind!=="thermal" || !data.sensor)delete data.sensor;
+    if(data.kind==="thermal")data.heat_step=form.elements.heat_step.checked;
+    else delete data.heat_step;
     for (const key of ["group", "catalog", "subtype"]) if (!data[key]) delete data[key];
     data.actions = actions;
     data.buttons = data.kind==="button"?Object.keys(actions):this.exposed(form);
@@ -752,6 +787,7 @@ class IRStudioPanel extends HTMLElement {
       card.scrollIntoView({block:"nearest"});
       return;
     }
+    if (action === "calibrate") return this.calibration(id);
     if (action === "open_remote") return this.openRemote(id);
     if (action === "add_card") return this.dashboard();
     if (action === "copy_card") {
@@ -860,6 +896,12 @@ class IRStudioPanel extends HTMLElement {
     event.preventDefault();
     const form = event.target;
     const data = toData(form);
+    if (form.id === "calibration") {
+      for(const key of Object.keys(data))if(!data[key])delete data[key];
+      if(data.temperature)data.temperature=Number(data.temperature);
+      if(await this.mutate("calibrate",{...data,id:form.dataset.id}))this.q("#dialog").close();
+      return;
+    }
     if (form.id === "import-preview") return this.confirmImport(form);
     if (form.id === "catalog-search") return this.searchCatalog(0, data);
     if (form.id === "virtual-wizard") return this.saveVirtual(form);
@@ -1029,6 +1071,7 @@ class IRStudioPanel extends HTMLElement {
         <label>${t("name")}<input name="deviceName" value="${escape(batch[0].group)}" maxlength="100"></label>
         <label>${t("type")}<select name="kind">${this.options(kinds.map(id => ({id,name:t(id)})),kind)}</select></label>
         <label>${t("emitter")}<select name="device">${this.deviceOptions("send")}</select></label>
+        ${this.thermalFields()}
         <label id="import-catalog">${t("profile")}<select name="catalog">${this.options(this.snapshot.catalogs)}</select></label></div>
         <small>${t("importHint")}</small>`}
       ${batch.map((file, i) => `<section class="stack" data-file="${i}">
@@ -1058,6 +1101,7 @@ class IRStudioPanel extends HTMLElement {
     const destination = form.elements.destination.value;
     const record = this.snapshot.virtual[destination];
     this.q('[data-action="preview_remote"]').hidden = destination === "library";
+    form.querySelector("[data-thermal]").hidden=form.elements.kind.value!=="thermal";
     this.q("#import-new").hidden = destination !== "new";
     this.q("#import-catalog").hidden = form.elements.kind.value !== "climate";
     const rows = [];
@@ -1072,7 +1116,7 @@ class IRStudioPanel extends HTMLElement {
         const field = div.querySelector("[data-action-name]");
         const suggested=guess(name);
         field.placeholder = !field.value.trim() && mappings.has(suggested.toLowerCase()) ? name : suggested;
-        div.querySelector("[data-extra]").hidden = destination==="library" || (record?.kind||form.elements.kind.value)==="button";
+        div.querySelector("[data-extra]").hidden = destination==="library" || ["button","thermal"].includes(record?.kind||form.elements.kind.value);
         div.querySelector("button").hidden = destination==="library";
         const action = field.value.trim() || field.placeholder;
         const id = JSON.stringify([group,name]).toLowerCase();
@@ -1088,7 +1132,7 @@ class IRStudioPanel extends HTMLElement {
         if (repeated || !div.querySelector("[data-include]").checked || (conflict && !overwrite.checked)) continue;
         selected.add(id);
         mappings.add(alias);
-        rows.push({group,name,action,button:div.querySelector("[data-expose]").checked,overwrite:conflict,signal:file.rows[div.dataset.code].signal});
+        rows.push({group,name,action,button:!div.querySelector("[data-extra]").hidden && div.querySelector("[data-expose]").checked,overwrite:conflict,signal:file.rows[div.dataset.code].signal});
       }
     }
     return rows;
@@ -1108,6 +1152,10 @@ class IRStudioPanel extends HTMLElement {
       if (destination === "new") {
         if (!fields.device.value) return this.notice("emitter_unavailable",true);
         data.target = {name:fields.deviceName.value,kind:fields.kind.value,device:fields.device.value};
+        if(fields.kind.value==="thermal"){
+          if(fields.sensor.value)data.target.sensor=fields.sensor.value;
+          data.target.heat_step=fields.heat_step.checked;
+        }
         if (fields.kind.value === "climate") data.target.catalog = fields.catalog.value;
       } else if (destination !== "library") data.existing = destination;
       result = await this.mutate("commit_import",data);

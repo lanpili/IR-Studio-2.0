@@ -799,6 +799,27 @@ def virtual_record(studio, library, key, data, old):
     if kind in {"remote", "custom"} and not action_commands(library, record):
         raise ValueError("command_unavailable")
     previous = (old or {}).get("button_ids", {})
+    if kind == "thermal":
+        if (
+            not {
+                "power_toggle",
+                "cool",
+                "fan_up",
+                "fan_down",
+                "temperature_up",
+                "temperature_down",
+            }
+            <= clean.keys()
+        ):
+            raise ValueError("thermal_required")
+        if data.get("buttons") or data.get("button_ids"):
+            raise ValueError("thermal_single")
+        if sensor := data.get("sensor"):
+            if not isinstance(sensor, str) or not sensor.startswith("sensor."):
+                raise ValueError("invalid_sensor")
+            record["sensor"] = cv.entity_id(sensor)
+        if data.get("heat_step") is True:
+            record["heat_step"] = True
     buttons = list(clean) if kind == "button" else data.get("buttons", list(previous))
     if set(previous).difference(buttons) and not data.get("confirm_remove"):
         raise ValueError("confirm_remove")
@@ -848,10 +869,22 @@ async def save_virtual(studio, data, _context):
     return key
 
 
+async def calibrate(studio, data, _context):
+    entity = studio.thermal.get(data["id"])
+    if not entity or not entity.available:
+        raise ValueError("device_unavailable")
+    await entity.calibrate(data)
+
+
 async def virtual_action(studio, data, context):
     record = studio.library.data["virtual"].get(data["id"])
     if record is None:
         raise ValueError("device_unavailable")
+    if record["kind"] == "thermal":
+        entity = studio.thermal.get(data["id"])
+        if not entity:
+            raise ValueError("device_unavailable")
+        return await entity.press(data["action"], context)
     command = action_commands(studio.library.data, record).get(name_key(data["action"]))
     return await send_saved(
         studio, {"device": record["device"], "command": command}, context
@@ -943,6 +976,8 @@ ACTIONS = {
                 vol.Required("kind"): vol.In(KINDS),
                 vol.Required("device"): ID,
                 vol.Optional("catalog"): str,
+                vol.Optional("sensor"): str,
+                vol.Optional("heat_step"): bool,
             },
         },
     ),
@@ -988,6 +1023,17 @@ ACTIONS = {
             vol.Optional("refresh"): bool,
         },
     ),
+    "calibrate": (
+        calibrate,
+        {
+            vol.Required("id"): ID,
+            vol.Required("mode"): vol.In(["off", "heat", "fan_only"]),
+            vol.Optional("temperature"): vol.All(int, vol.Range(min=1, max=37)),
+            vol.Optional("speed"): vol.In(["auto", *[str(i) for i in range(1, 11)]]),
+            vol.Optional("swing"): vol.In(["on", "off"]),
+            vol.Optional("night"): vol.In(["none", "sleep"]),
+        },
+    ),
     "virtual_action": (
         virtual_action,
         {vol.Required("id"): ID, vol.Required("action"): str},
@@ -1001,6 +1047,8 @@ ACTIONS = {
             vol.Required("kind"): vol.In(KINDS),
             vol.Optional("subtype"): str,
             vol.Optional("catalog"): str,
+            vol.Optional("sensor"): str,
+            vol.Optional("heat_step"): bool,
             vol.Optional("group"): ID,
             vol.Optional("actions"): {str: ID},
             vol.Optional("buttons"): [str],

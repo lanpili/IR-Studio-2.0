@@ -50,6 +50,12 @@
     },
     "emitter_unavailable": {
       "message": "绑定的发射器不可用。"
+    },
+    "calibrate_first": {
+      "message": "请先校准设备并确认当前模式。制热需独立指令或确认升温键可进入制热。"
+    },
+    "burst_limit": {
+      "message": "一次最多发送 10 步，请分段调节。"
     }
   }
 }

@@ -50,6 +50,12 @@
     },
     "emitter_unavailable": {
       "message": "Bound transmitter unavailable."
+    },
+    "calibrate_first": {
+      "message": "Calibrate the device and check the current mode. Heat requires a mapped command or confirmed temperature-up behavior."
+    },
+    "burst_limit": {
+      "message": "Adjust at most 10 steps per request."
     }
   }
 }

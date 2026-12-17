@@ -1,5 +1,17 @@
 # 测试记录
 
+## Beta.8
+
+隔离环境为 HA Core 2026.12.0、Mosquitto、Chromium 和 aiohomekit。使用 Beta.6 记录的 HP10 文件。模拟 Zigbee2MQTT 清单和外部温度传感器，实际订阅 MQTT 消息并检查载荷。
+
+- 浏览器从 HP10 共享组创建单个 climate，保留 10 项映射，无空调档案和额外按钮。手动校准没有发送红外。室温从 68°F 到 77°F，对应 20°C 到 25°C，传感器不可用时清空室温。
+- 22→25°C 核对三次 Heat+，3→5 档核对两次 Fan+，卡片服务 Fan- 后推定为 4 档。验证自动后清空档位、直接加减各一步、冷风、摆风、夜间、重复关闭不重复切换。
+- 使用 aiohomekit 配对新建的原生 HomeKit Bridge，写入 HeaterCooler 及其关联风扇服务。制热目标 22→23°C、风量低→中（校准 3 档，发送两次 Fan+）、摆风、自动风量和电源关闭均核对了对应 MQTT 信号及数量。原生 HeaterCooler 没有单独的 fan_only 入口。
+- 复跑 core、panel、beta3、beta3_panel、beta4、beta4_panel、import、card 脚本。首次并行运行卡片和温控测试时两个订阅收到了彼此的发送，改为串行后均通过。未放宽断言。
+- 复测须在可清空的独立 HA 中按 Beta.7 说明运行到 card，再执行 `python tests/thermal_smoke.py`。将其最后一行实体 ID 作为 `IR_THERMAL` 环境变量传给容器内的 homekit_smoke.py，使用最新 core_smoke.py 和测试令牌。各测试请串行运行。
+
+未连接真实 HP10、红外发射器或 iPhone，不能据此确认实机响应、温度范围、升温键切换制热或苹果家庭 App 的具体布局。
+
 ## Beta.7
 
 隔离实例使用 Home Assistant Core 2026.12.0、Mosquitto、Chromium 和模拟 Zigbee2MQTT 清单。沿用下方 Beta.6 的 HP10 样本及校验值。未在用户 HA 安装，未测试实体红外发射器或 Dyson 家电。

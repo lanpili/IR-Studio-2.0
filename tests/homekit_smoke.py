@@ -131,6 +131,57 @@ async def run():
                 assert not await pairing.put_characteristics(changes)
                 await api.packet(f"{LEGACY}/renamed/remote/set", "ir_code_to_send")
                 await api.packet(f"{NATIVE}/shared-name/set", "ir_emitter")
+                if target := os.environ.get("IR_THERMAL"):
+                    aid = accessories[target]
+                    chars = {
+                        service_type(c): c
+                        for service in reversed(items[aid])
+                        for c in service["characteristics"]
+                    }
+                    chars["B0"] = next(
+                        c
+                        for svc in items[aid]
+                        if service_type(svc) == "BC"
+                        for c in svc["characteristics"]
+                        if service_type(c) == "B0"
+                    )
+                    print("Thermal characteristics", list(chars))
+                    assert chars["29"]["value"] < 50
+                    async with session.get(BASE + "/api/states/" + target) as response:
+                        device = (await response.json())["attributes"]["ir_studio_id"]
+                    state = await api.state()
+                    record = state["virtual"][device]
+                    signals = (
+                        await api.call("ir_studio_v2/export", group=record["group"])
+                    )["commands"]
+                    api.events.clear()
+                    for characteristic, value, action, count in [
+                        ("12", 23, "temperature_up", 1),
+                        ("29", 50, "fan_up", 2),
+                        ("B6", 1, "oscillate_toggle", 1),
+                        ("BF", 1, "auto", 1),
+                        ("B0", 0, "power_toggle", 1),
+                    ]:
+                        char = chars[characteristic]
+                        print(characteristic, char.get("value"), value)
+                        assert not await pairing.put_characteristics(
+                            [(aid, char["iid"], value)]
+                        )
+                        for _ in range(count):
+                            await api.packet(
+                                f"{NATIVE}/shared-name/set",
+                                "ir_emitter",
+                                signals[record["actions"][action]]["signal"],
+                            )
+                    await asyncio.sleep(0.5)
+                    await api.state()
+                    assert not any(
+                        e["event"].get("topic") == NATIVE + "/shared-name/set"
+                        for e in api.events
+                    )
+                    print(
+                        "PASS thermal HomeKit temperature, speed, swing, auto and power"
+                    )
                 await pairing.close()
                 print(
                     "PASS HomeKit pairing, native climate and curtain HAP writes reach MQTT"

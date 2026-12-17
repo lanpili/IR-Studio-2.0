@@ -50,6 +50,12 @@
     },
     "emitter_unavailable": {
       "message": "綁定的發射器無法使用。"
+    },
+    "calibrate_first": {
+      "message": "請先校準裝置並確認目前模式。製熱需要獨立指令或確認升溫鍵可進入製熱。"
+    },
+    "burst_limit": {
+      "message": "一次最多傳送 10 步，請分段調節。"
     }
   }
 }

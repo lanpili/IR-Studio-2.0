@@ -15,6 +15,7 @@ from .signals import Signal
 
 KINDS = (
     "climate",
+    "thermal",
     "cover",
     "fan",
     "light",

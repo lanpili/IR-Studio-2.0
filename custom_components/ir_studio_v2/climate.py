@@ -9,6 +9,7 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
+from .thermal import RelativeClimate
 from .virtual import VirtualDevice, setup_virtual
 
 PARALLEL_UPDATES = 0
@@ -22,6 +23,7 @@ FEATURES = (
 
 async def async_setup_entry(hass, entry, async_add_entities):
     setup_virtual(entry, "climate", StudioClimate, async_add_entities)
+    setup_virtual(entry, "thermal", RelativeClimate, async_add_entities)
 
 
 class StudioClimate(VirtualDevice, RestoreClimate):

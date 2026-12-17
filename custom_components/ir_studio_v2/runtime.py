@@ -104,6 +104,7 @@ class Studio:
         self.blaster = {}
         self.by_topic = {}
         self.platforms = {}
+        self.thermal = {}
         self.routes = {}
         self.last_send = {}
         self.connected = False

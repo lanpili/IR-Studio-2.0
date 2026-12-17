@@ -1,5 +1,64 @@
 // Shared by the Lovelace card, its editor and the IR Studio wizard.
 const labels = {
+  thermal: [
+    "Hot & cool fan (Climate)",
+    "冷暖风扇（Climate）",
+    "冷暖風扇（Climate）",
+    "冷暖房ファン（Climate）",
+  ],
+  heat: ["Heat", "暖风", "暖風", "暖房"],
+  roomSensor: [
+    "Room temperature sensor (optional)",
+    "室温传感器（可选）",
+    "室溫感測器（選填）",
+    "室温センサー（任意）",
+  ],
+  heatStep: [
+    "I verified that Temp + enters heating and raises the setpoint by 1 °C",
+    "已确认升温键会进入制热并将设定值提高 1°C",
+    "已確認升溫鍵會進入製熱並將設定值提高 1°C",
+    "昇温キーで暖房に切り替わり設定温度が1°C上がることを確認済み",
+  ],
+  calibrate: ["Calibrate", "手动校准", "手動校準", "手動校正"],
+  observed: [
+    "Enter observed settings. No IR will be sent. Blank means unknown. Recalibrate after restart, offline events or physical remote use.",
+    "按实机显示填写，留空表示未知。校准不会发送红外。重启、离线或使用实体遥控器后请重新校准。",
+    "請依實機填寫，留空為未知。校準不發送紅外線。重啟、離線或使用實體遙控器後請重新校準。",
+    "実機の設定を入力。空欄は不明です。赤外線は送信しません。再起動、切断、実機操作後は再校正してください。",
+  ],
+  observedMode: ["Current mode", "当前模式", "目前模式", "現在のモード"],
+  observedTemp: [
+    "Heating setpoint (°C)",
+    "制热设定温度（°C）",
+    "製熱設定溫度（°C）",
+    "暖房設定温度（°C）",
+  ],
+  observedFan: ["Fan level", "当前风量", "目前風量", "風量"],
+  thermal_required: [
+    "Map power_toggle, cool, fan_up/down and temperature_up/down.",
+    "请映射电源切换、冷风、风速加减和温度加减。",
+    "請映射電源切換、冷風、風速加減和溫度加減。",
+    "電源、涼風、風量と温度の増減を設定してください。",
+  ],
+  thermal_single: [
+    "Only one climate entity is supported.",
+    "冷暖风扇只创建一个温控实体。",
+    "冷暖風扇僅建立一個溫控實體。",
+    "温度調節エンティティのみ作成できます。",
+  ],
+  invalid_sensor: [
+    "Invalid temperature sensor",
+    "室温传感器无效",
+    "室溫感測器無效",
+    "無効な温度センサー",
+  ],
+  thermalHint: [
+    "After saving, calibrate before using absolute controls. Only map heat to a dedicated heating key.",
+    "保存后先校准再设置目标值。heat 只能映射独立暖风键。",
+    "儲存後先校準再設定目標值。heat 僅映射獨立暖風鍵。",
+    "保存後に校正してください。heat には専用の暖房キーのみを設定してください。",
+  ],
+
   previewRemote: [
     "Preview & test",
     "预览与测试",
