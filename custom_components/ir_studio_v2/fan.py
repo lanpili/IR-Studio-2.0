@@ -38,9 +38,37 @@ class StudioFan(MappedPower, FanEntity):
     def percentage(self):
         return 0 if self.is_on is False else self._attr_percentage
 
+    async def _toggle_power(self, requested=None):
+        # A relative power command must never be retried to reach an absolute state.
+        async with self.lock:
+            if requested is not None and self.is_on is requested:
+                return
+            await self.send_action("power_toggle")
+            self._attr_is_on = (
+                requested
+                if requested is not None
+                else (None if self.is_on is None else not self.is_on)
+            )
+            self.async_write_ha_state()
+
+    async def async_toggle(self, **kwargs):
+        if self.mapping("power_toggle"):
+            await self._toggle_power()
+        else:
+            await super().async_toggle(**kwargs)
+
+    async def async_turn_off(self, **kwargs):
+        if not self.mapping("off") and self.mapping("power_toggle"):
+            await self._toggle_power(False)
+        else:
+            await super().async_turn_off(**kwargs)
+
     async def async_turn_on(self, percentage=None, preset_mode=None, **kwargs):
         if percentage is None:
-            await super().async_turn_on(**kwargs)
+            if not self.mapping("on") and self.mapping("power_toggle"):
+                await self._toggle_power(True)
+            else:
+                await super().async_turn_on(**kwargs)
         else:
             await self.async_set_percentage(percentage)
 

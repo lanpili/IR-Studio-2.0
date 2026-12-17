@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import voluptuous as vol
+import yaml
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
@@ -16,7 +17,7 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .backup import BackupView
 from .const import DOMAIN, MAX_IMPORT_BYTES, NAME, VERSION
-from .formats import flipper_commands, smartir_commands
+from .formats import smartir_commands
 from .groups import (
     available_name,
     get_group,
@@ -30,6 +31,7 @@ from .groups import (
     require_command,
     resolve_group,
 )
+from .imports import preview
 from .library import BUNDLED_ID, MAX_CATALOGS, MAX_COMMANDS, import_document
 from .matching import catalog_signals
 from .runtime import CHANGED
@@ -352,6 +354,126 @@ async def delete_command(studio, data, _context):
     studio.changed()
 
 
+def inspect_file(source, filename):
+    if len(source.encode()) > MAX_IMPORT_BYTES:
+        raise ValueError("import_too_large")
+    source = source.lstrip("\ufeff \r\n\t")
+    try:
+        if source.startswith("{"):
+            doc = json.loads(source)
+            if doc.get("format") == DOMAIN or "supportedController" in doc:
+                parsed = parse_upload(source)
+                if isinstance(parsed, dict):
+                    return {
+                        "format": "IR Studio / SmartIR",
+                        "native": True,
+                        "rows": [
+                            {
+                                "name": item["name"],
+                                "frequency": item["signal"]["modulation"],
+                            }
+                            for item in parsed["commands"].values()
+                        ],
+                        "catalogs": [
+                            item["name"] for item in parsed["catalogs"].values()
+                        ],
+                    }
+                name, codes = parsed
+                return dict(
+                    format="SmartIR",
+                    group=name,
+                    brand=name,
+                    model=str(doc.get("supportedModels", ""))[:100],
+                    kind="remote",
+                    rows=[dict(name=k, signal=v) for k, v in codes.items()],
+                )
+        return preview(source, filename)
+    except (
+        yaml.YAMLError,
+        RecursionError,
+        AttributeError,
+        TypeError,
+        KeyError,
+        OverflowError,
+    ) as err:
+        raise ValueError(f"Invalid document: {str(err)[:160]}") from err
+
+
+async def preview_file(studio, data, _context):
+    result = await studio.hass.async_add_executor_job(
+        inspect_file, data["source"], data["filename"]
+    )
+    return {**result, "revision": studio.library.revision}
+
+
+async def commit_import(studio, data, _context):
+    target = data.get("target")
+    key = data.get("existing") or uuid4().hex
+
+    def edit(library):
+        if data["revision"] != studio.library.revision:
+            raise ValueError("backup_preview_changed")
+        old = library["virtual"].get(key)
+        if data.get("existing") and not old:
+            raise ValueError("device_unavailable")
+        actions = dict((old or {}).get("actions", {}))
+        if target and not old and len(library["virtual"]) >= 100:
+            raise ValueError("device_limit")
+        seen = set()
+        mapped = set()
+        for row in data["rows"]:
+            name = label(row["name"])
+            group_name = label(row["group"])
+            group = group_for_name(library, group_name) or new_group(
+                library, group_name
+            )
+            identity = (group, name_key(name))
+            if identity in seen:
+                raise ValueError(f"{group_name}.{name}: command_exists")
+            seen.add(identity)
+            current = next(
+                (
+                    uid
+                    for uid, item in group_commands(library, group).items()
+                    if name_key(item["name"]) == identity[1]
+                ),
+                None,
+            )
+            if current and not row["overwrite"]:
+                raise ValueError(f"{group_name}.{name}: command_exists")
+            uid = current or uuid4().hex
+            put_command(
+                library, uid, group, name, Signal.from_dict(row["signal"]).as_dict()
+            )
+            if target or old:
+                action = label(row["action"] or "button:" + name)
+                if action in mapped or (
+                    action in actions
+                    and actions[action] != uid
+                    and not row["overwrite"]
+                ):
+                    raise ValueError(f"{action}: mapping_conflict")
+                mapped.add(action)
+                actions[action] = uid
+        if target or old:
+            library["virtual"][key] = virtual_record(
+                studio, library, key, {**(old or target), "actions": actions}, old
+            )
+        fit_library(library)
+
+    await studio.library.change(edit, verify=True)
+    if target or data.get("existing"):
+        record = studio.library.data["virtual"][key]
+        if not data.get("existing") and record["kind"] != "button":
+            studio.platforms[record["kind"]](key, record)
+        studio.platforms["buttons"](key, record)
+    studio.changed()
+    return {
+        "commands": len(data["rows"]),
+        "id": key if target or data.get("existing") else None,
+    }
+
+
 async def import_library(studio, data, _context):
     document = await studio.hass.async_add_executor_job(parse_upload, data["source"])
     if isinstance(document, tuple):
@@ -415,12 +537,26 @@ async def delete_catalog(studio, data, _context):
 def parse_upload(source):
     if len(source.encode()) > MAX_IMPORT_BYTES:
         raise ValueError("import_too_large")
-    if source.lstrip("\ufeff \t\r\n").startswith("Filetype: IR signals file"):
-        return "Flipper", flipper_commands(source.lstrip("\ufeff"))
+    source = source.lstrip("\ufeff \t\r\n")
     try:
-        raw = json.loads(source)
+        raw = json.loads(source) if source.startswith("{") else {}
     except (ValueError, RecursionError) as err:
         raise ValueError("invalid_import") from err
+    if not (
+        "supportedController" in raw
+        or str(raw.get("format", "")).startswith("ir_studio")
+    ):
+        result = inspect_file(
+            source, "Flipper" if source.startswith("Filetype:") else "Remote"
+        )
+        commands = {}
+        for row in result["rows"]:
+            if "error" in row:
+                raise ValueError(f"{row['name']}: {row['error']}")
+            if row["name"] in commands:
+                raise ValueError("command_exists")
+            commands[row["name"]] = row["signal"]
+        return result["group"], commands
     if (
         isinstance(raw, dict)
         and "supportedController" in raw
@@ -577,7 +713,11 @@ def virtual_record(studio, library, key, data, old):
         require_command(library, identifier)
         aliases.add(alias)
         clean[valid] = identifier
-    if not REQUIRED_ACTIONS.get(kind, set()) <= clean.keys():
+    if not REQUIRED_ACTIONS.get(kind, set()) <= clean.keys() and not (
+        kind == "fan"
+        and "power_toggle" in clean
+        and not {"on", "off"}.intersection(clean)
+    ):
         raise ValueError("command_unavailable")
     if not clean and kind in {"button", "media_player"}:
         raise ValueError("command_unavailable")
@@ -697,6 +837,35 @@ ACTIONS = {
         },
     ),
     "delete": (delete_command, {vol.Required("command"): ID}),
+    "preview_file": (
+        preview_file,
+        {vol.Required("source"): str, vol.Required("filename"): str},
+    ),
+    "commit_import": (
+        commit_import,
+        {
+            vol.Required("revision"): ID,
+            vol.Required("rows"): vol.All(
+                [
+                    {
+                        vol.Required("name"): str,
+                        vol.Required("group"): str,
+                        vol.Required("signal"): dict,
+                        vol.Required("action"): str,
+                        vol.Required("overwrite"): bool,
+                    }
+                ],
+                vol.Length(min=1, max=1000),
+            ),
+            vol.Optional("existing"): ID,
+            vol.Optional("target"): {
+                vol.Required("name"): str,
+                vol.Required("kind"): vol.In(KINDS),
+                vol.Required("device"): ID,
+                vol.Optional("catalog"): str,
+            },
+        },
+    ),
     "import": (
         import_library,
         {

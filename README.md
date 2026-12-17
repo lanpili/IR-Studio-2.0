@@ -1,19 +1,19 @@
 # IR Studio 2.0
 
-独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.5**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
+独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.6**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
 
 ## 通过 HACS 安装
 
 1. 打开 Home Assistant 侧栏的 **HACS**，点右上角 **⋮ → 自定义仓库**。
 2. 添加仓库 `https://github.com/lanpili/IR-Studio-2.0`，类别选择 **集成（Integration）**。
-3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.5`。如果只显示默认分支，可以选择 `main`。
+3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.6`。如果只显示默认分支，可以选择 `main`。
 4. 重启 Home Assistant。确认 HA 的 MQTT 集成已连接到 Zigbee2MQTT 使用的 Broker，再前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0**。
 
 [用 My Home Assistant 在 HACS 中打开仓库](https://my.home-assistant.io/redirect/hacs_repository/?owner=lanpili&repository=IR-Studio-2.0&category=integration)
 
 ## 手动安装
 
-1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.5) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
+1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.6) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
 2. 重启 Home Assistant。确认 **MQTT** 集成已连接到 Zigbee2MQTT 使用的 Broker。
 3. 前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0** 并完成配置。
 4. 管理员可在侧栏打开 **IR Studio 2.0**。桥接网络通过保留的 `<base_topic>/bridge/devices` 清单发现，支持自定义及多级主题。MQTT 用户需要能订阅 `#`，并能向对应设备的 `<base_topic>/<friendly_name>/set` 发布消息。
@@ -30,6 +30,14 @@
 - **虚拟设备**。支持空调、窗帘与百叶窗、风扇、照明、电视或其他媒体播放器、开关、按钮、遥控器与自定义遥控器。创建时必须选择一台发射器。编辑时可更换发射器并保留实体 ID。操作只发往指定设备，指定设备离线时实体不可用。多个虚拟设备可以复用同一共享分组，并可各自绑定不同发射器。
 - **功能映射**。普通动作在向导中选择。如需增加自定义动作，可输入 `button:名称` 生成 HA 按钮，`speed:50` 表示风扇 50% 档，`brightness:50` 表示灯光 50% 档，`source:HDMI` 表示媒体输入。虚拟遥控器可以按名称调用任意映射或所选分组中的指令。
 - **HomeKit**。通过 HA 的 **HomeKit Bridge** 选中所需实体再配对。支持范围取决于 HA 原生实体及其映射功能。红外设备状态为推定状态，空调设定温度对齐到码库里的实际档位。
+
+## Beta.6 文件导入与冷暖风扇
+
+1. 进入 **共享指令库 → 导入**，可一次选择多个 UTF-8 文件（总计不超过 3.5 MB、1000 条指令）。支持 Flipper RAW 及部分解析协议、IRDB JSON（`commands`、`buttons`、`codes` 或名称到信号的映射）、BroadLink 红外 Base64、Pronto 学习码 `0000` 和 ESPHome RAW YAML。IR Studio 归档和 SmartIR 空调档案请分别单独导入。
+2. 检查品牌、型号、类型、载波和指令。缺失的品牌或型号可能从文件名推断或显示为横线。未指定载波的 RAW 和 BroadLink 使用 38 kHz。无法解码的行会显示错误并排除。YAML 不执行模板、标签或引用。
+3. 选择共享库、已有虚拟设备或新设备。可修改组名、指令名及映射。新设备可选类型及发射器，已有设备沿用原绑定。功能留空会创建对应按钮，空调也可添加。开关和灯光需映射 `on`、`off`，窗帘需映射 `open`、`close`。空调的标准温控仍需完整空调档案。
+4. 同组同名或已有映射默认跳过，逐条勾选才覆盖。覆盖共享指令保留 ID，所有引用均使用新信号。保存后可在共享指令库单独测试、改名、重新学习或删除。删除前先解除设备引用。
+5. 用 Dyson HotCool HP10 文件新建风扇，Power 默认映射到 `power_toggle`。通过 HA 按钮 Fan+/Fan-、Heat+/Heat-、Cool 单步操作。使用单键电源时优先调用 `fan.toggle`，HA 开关状态为推定值。红外无状态反馈，无法确定实际温度或风速。
 
 ## Beta.4 的日常操作
 

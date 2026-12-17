@@ -4,12 +4,12 @@ const domain = "ir_studio_v2";
 const pages = ["overview", "devices", "library", "catalogs", "virtual", "settings"];
 const kinds = ["climate", "cover", "fan", "light", "media_player", "switch", "button", "remote", "custom"];
 const standard = {
-  cover: ["open", "close", "stop"], fan: ["on", "off", "oscillate_on", "oscillate_off"],
+  cover: ["open", "close", "stop"], fan: ["on", "off", "power_toggle", "oscillate_on", "oscillate_off", "button:Fan+", "button:Fan-", "button:Heat+", "button:Heat-", "button:Cool"],
   light: ["on", "off"], switch: ["on", "off"],
   media_player: ["on", "off", "mute", "volume_up", "volume_down", "play", "pause", "stop", "next", "previous"],
   remote: ["on", "off"],
 };
-const required = { cover: ["open", "close"], fan: ["on", "off"], light: ["on", "off"], switch: ["on", "off"] };
+const required = { cover: ["open", "close"], light: ["on", "off"], switch: ["on", "off"] };
 const catalogKinds = ["climate", "general", "tv", "fan", "projector", "audio", "light", "cover", "set_top_box", "other"];
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -151,7 +151,7 @@ class IRStudioPanel extends HTMLElement {
             <div id="readd-device" hidden>${b("readd_dialog", "readd")}</div>
           </div>
         </section>
-        <input id="file" type="file" accept=".json,.ir,application/json" hidden>
+        <input id="file" type="file" multiple accept=".json,.ir,.txt,.hex,.pronto,.b64,.base64,.yaml,.yml,.raw,application/json,text/plain" hidden>
         <input id="backup-file" type="file" accept=".gz,.json,application/gzip,application/json" hidden>
       </main>
       <dialog id="dialog"></dialog>`;
@@ -345,6 +345,7 @@ class IRStudioPanel extends HTMLElement {
   }
 
   closeDialog() {
+    this.batch = null;
     clearInterval(this.clock);
     const session = this.learning;
     this.learning = null;
@@ -533,10 +534,11 @@ class IRStudioPanel extends HTMLElement {
       if (edit.kind === "climate") {
         mapping.innerHTML = `<p class="muted">${this.t("climateTestHint")}</p>
           <div class="actions">${this.button("test_virtual_climate", "testPowerOff")}</div>`;
-      } else {
+      } else mapping.innerHTML = "";
+      {
         const codes = edit.draft || edit.record.actions || {};
         const suggested = standard[edit.kind] || [];
-        mapping.innerHTML = `<p class="muted">${this.t("mapHint")}</p>
+        mapping.innerHTML += `<p class="muted">${this.t("mapHint")}</p>
           <div id="mapping-rows">${suggested.map((name) => this.mappingRow(name, codes[name], edit.group, true)).join("")}
           ${Object.entries(codes).filter(([key]) => !suggested.includes(key)).map(([name, code]) =>
             this.mappingRow(name, code, edit.group, false)).join("")}</div>
@@ -745,6 +747,7 @@ class IRStudioPanel extends HTMLElement {
     event.preventDefault();
     const form = event.target;
     const data = toData(form);
+    if (form.id === "import-preview") return this.confirmImport(form);
     if (form.id === "catalog-search") return this.searchCatalog(0, data);
     if (form.id === "virtual-wizard") return this.saveVirtual(form);
     if (form.id === "learn-form") {
@@ -776,6 +779,7 @@ class IRStudioPanel extends HTMLElement {
       notice.hidden = false;
       notice.textContent = this.t(message);
       notice.toggleAttribute("data-error", error);
+      if (error && notice === local) notice.scrollIntoView({block:"nearest"});
     }
   }
 
@@ -878,16 +882,124 @@ class IRStudioPanel extends HTMLElement {
   }
 
   async upload(input) {
-    const file = input.files[0];
+    const files = Array.from(input.files);
     input.value = "";
-    if (!file) return;
-    if (file.size > 3_500_000) return this.notice("import_too_large", true);
-    try {
-      const data = { source: await file.text(), name: file.name.replace(/\.[^.]+$/, "").slice(0, 100) };
-      if (this.importGroup) data.group = this.importGroup;
-      await this.mutate("import", data);
-    } catch (error) {
-      this.notice(error.message, true);
+    if (!files.length) return;
+    if (files.reduce((size, file) => size + file.size, 0) > 3500000) return this.notice("import_too_large", true);
+    const batch = [];
+    const errors = [];
+    for (const file of files) {
+      try {
+        const source = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+        const result = await this.client.callWS({ type: domain + "/mutate", action: "preview_file",
+          data: { source, filename: file.name } });
+        batch.push({ ...result, source, filename: file.name });
+      } catch (error) {
+        errors.push(file.name + " · " + this.t(error.message || "invalid_import"));
+      }
+    }
+    if (!batch.length) return this.notice(errors.join(" / "), true);
+    const t = key => this.t(key);
+    const native = batch.find(file => file.native);
+    if (batch.reduce((n,f) => n + f.rows.length, 0) > 1000 && !native) return this.notice("import_too_large", true);
+    if (native && batch.length > 1) return this.notice("singleArchive", true);
+    this.batch = batch;
+    const group = this.snapshot.groups.find(item => item.id === this.importGroup);
+    const kind = kinds.includes(batch[0].kind) ? batch[0].kind : "remote";
+    const existing = Object.entries(this.snapshot.virtual).map(([id, item]) => ({ id, name: item.name }));
+    this.showDialog("importFile", `<form id="import-preview" class="stack">
+      ${errors.map(error => `<p data-error>${escape(error)}</p>`).join("")}
+      ${native ? "" : `<label>${t("destination")}<select name="destination">
+        <option value="library">${t("library")}</option><option value="new">${t("create")}</option>
+        ${existing.map(item => `<option value="${item.id}">${escape(item.name)}</option>`).join("")}</select></label>
+        <div class="fields" id="import-new" hidden>
+        <label>${t("name")}<input name="deviceName" value="${escape(batch[0].group)}" maxlength="100"></label>
+        <label>${t("type")}<select name="kind">${this.options(kinds.map(id => ({id,name:t(id)})),kind)}</select></label>
+        <label>${t("emitter")}<select name="device">${this.deviceOptions("send")}</select></label>
+        <label id="import-catalog">${t("profile")}<select name="catalog">${this.options(this.snapshot.catalogs)}</select></label></div>
+        <small>${t("importHint")}</small>`}
+      ${batch.map((file, i) => `<section class="stack" data-file="${i}">
+        <strong>${escape(file.filename)} · ${escape(file.format)} · ${file.rows.length} ${t("commandsCount")}</strong>
+        ${file.native ? escape(file.catalogs.join(", ")) : `<small>${escape(file.brand || "—")} · ${escape(file.model || "—")} · ${escape(t(file.kind))}</small>
+        <label>${t("group")}<input data-group-name maxlength="100" value="${escape(group?.name || file.group)}"></label>`}
+        ${file.rows.map((row,j) => row.error ? `<p data-error>${escape(row.name)} · ${escape(t(row.error))}</p>` :
+          file.native ? `<small>${escape(row.name)} · ${row.frequency} Hz</small>` :
+          `<div class="row" data-code="${j}">
+          <label><input type="checkbox" data-include checked> ${row.signal.modulation} Hz</label>
+          <label>${t("command")}<input data-name maxlength="100" value="${escape(row.name)}"></label>
+          <label>${t("functionName")}<input data-action-name maxlength="100" placeholder="button:${escape(row.name)}"></label>
+          <small data-repeated hidden>${t("batchDuplicate")}</small><label hidden><input type="checkbox" data-overwrite> ${t("overwrite")}</label></div>`).join("")}
+      </section>`).join("")}
+      <button class="primary" type="submit">${t("importFile")}</button></form>`);
+    const form = this.q("#import-preview");
+    if (!native) {
+      form.oninput = () => this.importRows(form);
+      this.importRows(form);
+    }
+  }
+
+  importRows(form) {
+    const destination = form.elements.destination.value;
+    const record = this.snapshot.virtual[destination];
+    this.q("#import-new").hidden = destination !== "new";
+    this.q("#import-catalog").hidden = form.elements.kind.value !== "climate";
+    const rows = [];
+    const selected = new Set();
+    const mappings = new Set();
+    const names = new Set(this.snapshot.commands.map(item => JSON.stringify([item.group, item.name]).toLowerCase()));
+    for (const section of form.querySelectorAll("[data-file]")) {
+      const file = this.batch[section.dataset.file];
+      const group = section.querySelector("[data-group-name]").value.trim();
+      for (const div of section.querySelectorAll("[data-code]")) {
+        const name = div.querySelector("[data-name]").value.trim();
+        const field = div.querySelector("[data-action-name]");
+        const toggle = destination === "new" && form.elements.kind.value === "fan" &&
+          file.brand === "Dyson" && file.model === "HP10" && file.rows[div.dataset.code].name === "Power";
+        field.placeholder = toggle ? "power_toggle" : "button:" + name;
+        const action = field.value.trim() || field.placeholder;
+        const id = JSON.stringify([group,name]).toLowerCase();
+        const overwrite = div.querySelector("[data-overwrite]");
+        const alias = action.toLowerCase();
+        const repeated = selected.has(id) || (destination !== "library" && mappings.has(alias));
+        const conflict = names.has(id) || Object.keys(record?.actions || {}).some(key => key.toLowerCase() === alias);
+        div.querySelector("[data-repeated]").hidden = !repeated;
+        overwrite.closest("label").hidden = !conflict || repeated;
+        const identity = JSON.stringify([destination,id,action]);
+        if (overwrite.dataset.identity !== identity) overwrite.checked = false;
+        overwrite.dataset.identity = identity;
+        if (repeated || !div.querySelector("[data-include]").checked || (conflict && !overwrite.checked)) continue;
+        selected.add(id);
+        mappings.add(alias);
+        rows.push({group,name,action,overwrite:conflict,signal:file.rows[div.dataset.code].signal});
+      }
+    }
+    return rows;
+  }
+
+  async confirmImport(form) {
+    const file = this.batch[0];
+    let result;
+    if (file.native) {
+      result = await this.mutate("import", {source:file.source, ...(this.importGroup ? {group:this.importGroup} : {})});
+    } else {
+      const rows = this.importRows(form);
+      if (!rows.length) return this.notice("noSelection",true);
+      const fields = form.elements;
+      const destination = fields.destination.value;
+      const data = {revision:file.revision,rows};
+      if (destination === "new") {
+        if (!fields.device.value) return this.notice("emitter_unavailable",true);
+        data.target = {name:fields.deviceName.value,kind:fields.kind.value,device:fields.device.value};
+        if (fields.kind.value === "climate") data.target.catalog = fields.catalog.value;
+      } else if (destination !== "library") data.existing = destination;
+      result = await this.mutate("commit_import",data);
+    }
+    if (result) {
+      this.q("#dialog").close();
+      this.page = result.catalogs && !result.commands ? "catalogs" : "library";
+      this.q("#search").value = "";
+      this.render();
+      this.notice(this.t("importedCount") + " " + result.commands);
     }
   }
 

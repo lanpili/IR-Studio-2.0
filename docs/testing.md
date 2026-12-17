@@ -1,5 +1,17 @@
 # 测试记录
 
+## Beta.6
+
+Beta.5 文件选择器仅读取第一个文件并限制为 JSON 和 .ir。后端将其余文本送入 JSON 解析，普通 IRDB 又会进入专用归档校验。Flipper 批量解析会跳过失败行。旧流程只保存指令组，创建虚拟设备是另外一步。未发现 HP10 RAW 文件本身损坏或 HA Store 普遍写入失败的证据。
+
+在独立 HA Core 2026.12.0 容器、Mosquitto 和 Chromium 上运行。使用 [Flipper-IRDB 的公开 HP10 样本](https://raw.githubusercontent.com/Lucaslhm/Flipper-IRDB/677dcea60a8bcfb4071062bbb6bf518768505628/Air_Purifiers/Dyson/Dyson_HotCool_HP10.ir)，SHA-256 为 `636e379fc049265cb31d77912141c6028fbbd19e5166be4038b496d2e234eb75`。样本不随包分发。
+
+- 在测试实例上依次执行 core、panel、beta3、beta3_panel、beta4、beta4_panel 对应的 `tests/*_smoke.py`。覆盖双网隔离、改名、离线、学习、重学、指定发射器、原生设备移除、虚拟设备、完整备份与恢复。
+- 沿用该实例和测试令牌执行 `python tests/import_smoke.py /tmp/Dyson_HotCool_HP10.ir`。浏览器同时上传 5 种文件，HP10 为公开样本，其余 4 种为构造样本。预览 14 条，修改名称和映射，新建风扇。保存时 HA Store 重新读取并比较完整记录。导出后逐条比较 HP10 的 10 组有符号脉冲、38 kHz 载波和重复次数，订阅指定 MQTT 主题核对每次发送的载荷。
+- 测试原生 fan.toggle 和 Fan+/Fan-/Heat+/Heat-/Cool 按钮、重复拒绝、覆盖保留 ID、现有空调附加按钮、过期预览、坏行提示、仅入库与删除。
+
+测试边界为 MQTT 代理。模拟 Zigbee2MQTT 设备，未连接真实发射器或 Dyson 家电，未验证出光与物理响应。请勿在生产 HA 上运行上述脚本，初始化测试会移除测试集成及其数据。
+
 ## Beta.5
 
 在隔离的 HA Core 2026.12.0 和 Chromium 中，从原生设备注册表移除一台模拟红外设备。验证它从红外设备页和发射器选项即时隐藏，另一 Zigbee2MQTT 网络的设备仍可见，并能从面板设置重新添加。已重跑双网络学习、发送、换绑与备份恢复回归测试。
