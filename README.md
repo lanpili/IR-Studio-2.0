@@ -1,19 +1,19 @@
 # IR Studio 2.0
 
-独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.6**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
+独立的 Home Assistant 红外工作台。当前版本为 **2.0.0-beta.7**，集成域为 `ir_studio_v2`，面向 Home Assistant Core **2026.12.0**。
 
 ## 通过 HACS 安装
 
 1. 打开 Home Assistant 侧栏的 **HACS**，点右上角 **⋮ → 自定义仓库**。
 2. 添加仓库 `https://github.com/lanpili/IR-Studio-2.0`，类别选择 **集成（Integration）**。
-3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.6`。如果只显示默认分支，可以选择 `main`。
+3. 打开 **IR Studio 2.0**，选择 **下载**。如果版本列表隐藏了预发布，启用 **显示测试版本** 并选择 `v2.0.0-beta.7`。如果只显示默认分支，可以选择 `main`。
 4. 重启 Home Assistant。确认 HA 的 MQTT 集成已连接到 Zigbee2MQTT 使用的 Broker，再前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0**。
 
 [用 My Home Assistant 在 HACS 中打开仓库](https://my.home-assistant.io/redirect/hacs_repository/?owner=lanpili&repository=IR-Studio-2.0&category=integration)
 
 ## 手动安装
 
-1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.6) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
+1. 从 [预发布页面](https://github.com/lanpili/IR-Studio-2.0/releases/tag/v2.0.0-beta.7) 下载安装包。将 ZIP 中的 `custom_components/ir_studio_v2` 解压到 Home Assistant 配置目录的 `custom_components` 下，保留目录名。
 2. 重启 Home Assistant。确认 **MQTT** 集成已连接到 Zigbee2MQTT 使用的 Broker。
 3. 前往 **设置 → 设备与服务 → 添加集成**，搜索 **IR Studio 2.0** 并完成配置。
 4. 管理员可在侧栏打开 **IR Studio 2.0**。桥接网络通过保留的 `<base_topic>/bridge/devices` 清单发现，支持自定义及多级主题。MQTT 用户需要能订阅 `#`，并能向对应设备的 `<base_topic>/<friendly_name>/set` 发布消息。
@@ -28,16 +28,40 @@
 - **红外码库**。按设备类型、品牌、设备型号或上游提供的遥控器型号搜索。空调码库按需保存，断网后可继续控制。可更新已下载的 SmartIR 码库，也可本地导入 SmartIR JSON、Flipper `.ir` 和 IR Studio 导出文件。通用码库导入后自动生成共享分组。
 - **自动匹配**。空调先采集关机键，通用遥控器可从电源键开始。可以添加同一遥控器的其他按键。候选项须经过实际发射器测试并由用户确认响应后，才能通过匹配流程创建虚拟空调或导入遥控器。查不到时可按品牌或型号手动选有码的档案。
 - **虚拟设备**。支持空调、窗帘与百叶窗、风扇、照明、电视或其他媒体播放器、开关、按钮、遥控器与自定义遥控器。创建时必须选择一台发射器。编辑时可更换发射器并保留实体 ID。操作只发往指定设备，指定设备离线时实体不可用。多个虚拟设备可以复用同一共享分组，并可各自绑定不同发射器。
-- **功能映射**。普通动作在向导中选择。如需增加自定义动作，可输入 `button:名称` 生成 HA 按钮，`speed:50` 表示风扇 50% 档，`brightness:50` 表示灯光 50% 档，`source:HDMI` 表示媒体输入。虚拟遥控器可以按名称调用任意映射或所选分组中的指令。
+- **功能映射**。普通动作在向导中选择。如需增加自定义动作，可自定义功能名并按需勾选独立按钮，`speed:50` 表示风扇 50% 档，`brightness:50` 表示灯光 50% 档，`source:HDMI` 表示媒体输入。虚拟遥控器可以按名称调用任意映射或所选分组中的指令。
 - **HomeKit**。通过 HA 的 **HomeKit Bridge** 选中所需实体再配对。支持范围取决于 HA 原生实体及其映射功能。红外设备状态为推定状态，空调设定温度对齐到码库里的实际档位。
 
-## Beta.6 文件导入与冷暖风扇
+## Beta.7 单主实体与遥控器
+
+1. 升级前先下载完整备份。重启 HA 后刷新页面。旧设备的按钮默认保留。要改为单主实体，到 **虚拟设备 → 编辑 → 下一步** 取消对应按钮、检查自动化引用后确认。取消会移除相应按钮实体，重新勾选可能分配新 ID。
+2. 新建时选择设备类型、单台发射器和共享组，或通过文件导入选择新设备。检查自动映射，按需修改。点击 **预览与测试** 试发，保存后从 **虚拟设备 → 遥控器** 操作。未识别的功能沿用原名。只有勾选 **创建独立按钮** 的功能才会额外注册 HA 按钮。独立按钮设备继续按按钮创建。
+3. 在遥控器内点 **添加到仪表盘**，选择可编辑的存储模式视图并保存。也可用手动卡片粘贴以下 YAML，实体 ID 换成自己的。可视化编辑器可改名称、填写图标（例如 `mdi:fan`）及排序。自动生成的仪表盘需要先接管控制。无需单独安装前端资源。
+
+```yaml
+type: custom:ir-studio-remote
+entity: fan.dyson_hp10
+```
+
+风速、温度、音量加减支持长按。约 550 ms 后开始，前一次调用结束后至少间隔 400 ms，单次长按最多 12 次。松手、取消、离开按钮、页面失焦或隐藏时停止。已发出的红外信号无法撤回。电源和模式切换不连发。
+
+在 HA 自动化或脚本中调用下列动作。功能名须与实际映射完全相同，旧设备可能使用 `button:Fan+`。调用用户需能控制主实体及绑定发射器。场景可在自动化中与该动作一起调用。HomeKit Bridge 仍由 HA 处理，只映射 HA 支持的实体能力。
+
+```yaml
+action: ir_studio_v2.send_action
+data:
+  entity_id: fan.dyson_hp10
+  action: fan_up
+```
+
+[更新日志](CHANGELOG.md) · 项目自有代码采用 [MIT](LICENSE)，第三方码库、数据和素材遵循各自原授权。
+
+## 文件导入与冷暖风扇
 
 1. 进入 **共享指令库 → 导入**，可一次选择多个 UTF-8 文件（总计不超过 3.5 MB、1000 条指令）。支持 Flipper RAW 及部分解析协议、IRDB JSON（`commands`、`buttons`、`codes` 或名称到信号的映射）、BroadLink 红外 Base64、Pronto 学习码 `0000` 和 ESPHome RAW YAML。IR Studio 归档和 SmartIR 空调档案请分别单独导入。
 2. 检查品牌、型号、类型、载波和指令。缺失的品牌或型号可能从文件名推断或显示为横线。未指定载波的 RAW 和 BroadLink 使用 38 kHz。无法解码的行会显示错误并排除。YAML 不执行模板、标签或引用。
-3. 选择共享库、已有虚拟设备或新设备。可修改组名、指令名及映射。新设备可选类型及发射器，已有设备沿用原绑定。功能留空会创建对应按钮，空调也可添加。开关和灯光需映射 `on`、`off`，窗帘需映射 `open`、`close`。空调的标准温控仍需完整空调档案。
+3. 选择共享库、已有虚拟设备或新设备。可修改组名、指令名及映射。新设备可选类型及发射器，已有设备沿用原绑定。功能留空时使用建议映射，空调也可添加。开关和灯光需映射 `on`、`off`，窗帘需映射 `open`、`close`。空调的标准温控仍需完整空调档案。
 4. 同组同名或已有映射默认跳过，逐条勾选才覆盖。覆盖共享指令保留 ID，所有引用均使用新信号。保存后可在共享指令库单独测试、改名、重新学习或删除。删除前先解除设备引用。
-5. 用 Dyson HotCool HP10 文件新建风扇，Power 默认映射到 `power_toggle`。通过 HA 按钮 Fan+/Fan-、Heat+/Heat-、Cool 单步操作。使用单键电源时优先调用 `fan.toggle`，HA 开关状态为推定值。红外无状态反馈，无法确定实际温度或风速。
+5. 用 Dyson HotCool HP10 文件新建风扇，Power 默认映射到 `power_toggle`。通过遥控器的风速加减、温度加减和冷风功能 单步操作。使用单键电源时优先调用 `fan.toggle`，HA 开关状态为推定值。红外无状态反馈，无法确定实际温度或风速。
 
 ## Beta.4 的日常操作
 

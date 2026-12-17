@@ -91,6 +91,25 @@ async def browser(api, record, target, path, codes, actions):
         )
         page.set_default_timeout(7000)
         await panel.locator("nav").get_by_text("Virtual devices", exact=True).click()
+        await panel.get_by_role("button", name="Create device").click()
+        form = panel.locator("#virtual-wizard")
+        await form.locator("[name=name]").fill(path)
+        await form.locator("[name=kind]").select_option("fan")
+        await form.locator("[name=device]").select_option(record["device"])
+        group = codes[actions["fan_up"]]["group"]
+        await form.locator("[name=group]").select_option(group)
+        await form.locator("#virtual-submit").click()
+        await form.locator("[data-action=preview_remote]").click()
+        await expect(form.locator("ir-studio-remote button")).to_have_count(10)
+        await form.locator("#virtual-submit").click()
+        await expect(form).not_to_be_visible()
+        new = next(
+            v for v in (await api.state())["virtual"].values() if v["name"] == path
+        )
+        assert not new.get("button_ids") and new["actions"] == {
+            k: v for k, v in actions.items() if codes[v]["group"] == group
+        }
+        print("PASS HP10-only group wizard with 10 mappings and no buttons")
         row = panel.locator("#virtual .row").filter(has_text=record["name"])
         await row.locator("[data-action=open_remote]").click()
         await expect(panel.locator("#live-remote button")).to_have_count(len(actions))

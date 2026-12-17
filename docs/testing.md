@@ -1,5 +1,21 @@
 # 测试记录
 
+## Beta.7
+
+隔离实例使用 Home Assistant Core 2026.12.0、Mosquitto、Chromium 和模拟 Zigbee2MQTT 清单。沿用下方 Beta.6 的 HP10 样本及校验值。未在用户 HA 安装，未测试实体红外发射器或 Dyson 家电。
+
+| 范围 | 实测结果 |
+|---|---|
+| Beta.6 升级 | 初次重启前后 HA Store 逐字节一致。比对原 14 台虚拟设备、分组、指令、档案和已注册按钮 ID。导入测试主动覆写的测试空调映射已恢复至快照值后复核。 |
+| 导入和映射 | 五格式混合导入 14 条并预览。另从 HP10 共享组创建风扇，准确映射 10 条，不创建独立按钮。验证单实体、选择 5 个按钮、按钮按下、拒绝未确认删除、确认取消后主实体 ID 不变。 |
+| 卡片 | Chromium 在面板、独立 Lovelace 测试仪表盘中加载卡片，使用可视化编辑器修改名称及顺序，逐个点击 HP10 10 个按键并核对实际 MQTT 载荷。长按 1.65 秒发送 2 至 3 次，松开后观察 0.9 秒无追加。 |
+| 服务与自动化 | 直接调用 send_action，触发 HA 事件自动化执行 fan_down，均收到预期 MQTT 信号。 |
+| 回归 | 双网络、嵌套主题、改名、离线无回退、换绑、学习、共享库、备份恢复、设备删除重加、面板布局、原生虚拟设备、非管理员限制和独立卸载通过。aiohomekit 与隔离 HA HomeKit Bridge 配对，空调及窗帘特征写入到达 MQTT。 |
+
+复测仅限可清空的测试 HA。先在其 configuration.yaml 加入 `automation: !include ir-test.yaml`，将 `tests/automation.yaml` 放在同目录并更名为 ir-test.yaml。执行下方 core 至 beta4_panel 的脚本，再运行 `python tests/import_smoke.py /tmp/Dyson_HotCool_HP10.ir` 和 `python tests/card_smoke.py`。最后执行 homekit 和 isolation 脚本。后者会卸载测试集成。
+
+[验证分支运行记录](https://github.com/lanpili/IR-Studio-2.0/actions/runs/50037629266) 中 hassfest 和 tests 通过。HACS 通过 9/10，唯一失败为仓库缺少有效 Topics。GitHub 对写入 Topics 返回 403。未绕过检查。当前结果见 [Validate](https://github.com/lanpili/IR-Studio-2.0/actions/workflows/validate.yml)。
+
 ## Beta.6
 
 Beta.5 文件选择器仅读取第一个文件并限制为 JSON 和 .ir。后端将其余文本送入 JSON 解析，普通 IRDB 又会进入专用归档校验。Flipper 批量解析会跳过失败行。旧流程只保存指令组，创建虚拟设备是另外一步。未发现 HP10 RAW 文件本身损坏或 HA Store 普遍写入失败的证据。
