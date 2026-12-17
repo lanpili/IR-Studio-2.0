@@ -261,7 +261,7 @@ Object.assign(messages["zh-Hans"], {
 Object.assign(messages.en, {
   batchDuplicate:"Duplicate in batch, skipped. Rename or deselect the first row.", destination:"Import into", commandsCount:"commands", importedCount:"Commands imported",
   overwrite:"Duplicate · overwrite", noSelection:"Select a valid command or approve an overwrite.",
-  importHint:"Duplicates are skipped unless checked. Blank functions create custom buttons. Use on/off for switches, lights and fans (or power_toggle for toggle-only fans), open/close for covers. Import a library backup separately.",
+  importHint:"Duplicates are skipped unless checked. Blank functions use automatic mappings. Check individual HA buttons as needed. Use on/off for switches, lights and fans (or power_toggle for toggle-only fans), open/close for covers. Import a library backup separately.",
   singleArchive:"Import each IR Studio backup or AC profile separately.",
   invalid_pronto:"Invalid Pronto carrier or pulse count", invalid_yaml:"YAML references and custom tags are unsupported",
   invalid_frequency:"Invalid carrier frequency", mapping_conflict:"Function already mapped"
@@ -269,7 +269,7 @@ Object.assign(messages.en, {
 Object.assign(messages["zh-Hans"], {
   batchDuplicate:"批内重复，已跳过。请改名或取消选择前一项。", destination:"导入到", commandsCount:"条指令", importedCount:"已导入指令数",
   overwrite:"重复，确认覆盖", noSelection:"请选择有效指令或勾选需要覆盖的重复项。",
-  importHint:"重复项默认跳过。功能留空会创建自定义按钮。开关、灯和风扇需映射 on/off（单键风扇可用 power_toggle），窗帘需映射 open/close。覆盖共享指令会更新所有引用。",
+  importHint:"重复项默认跳过。功能留空会自动映射，独立按钮按需勾选。开关、灯和风扇需映射 on/off（单键风扇可用 power_toggle），窗帘需映射 open/close。覆盖共享指令会更新所有引用。",
   singleArchive:"请单独导入 IR Studio 备份或空调档案。",
   invalid_pronto:"Pronto 载波或脉冲数量错误", invalid_yaml:"不支持 YAML 引用或自定义标签",
   invalid_frequency:"载波频率无效", mapping_conflict:"功能已有映射"
@@ -278,7 +278,7 @@ Object.assign(messages["zh-Hant"], {
   destination:"匯入至", commandsCount:"條指令", importedCount:"已匯入指令數",
   batchDuplicate:"同批重複，已跳過。請改名或取消勾選前一項。",
   overwrite:"重複，確認覆寫", noSelection:"請選擇有效指令或勾選要覆寫的項目。",
-  importHint:"重複項預設跳過。功能留空會建立按鈕。開關、燈與風扇需映射 on/off（單鍵風扇可用 power_toggle），窗簾需映射 open/close。覆寫共用指令會更新所有引用。",
+  importHint:"重複項預設跳過。功能留空會自動映射，獨立按鈕按需勾選。開關、燈與風扇需映射 on/off（單鍵風扇可用 power_toggle），窗簾需映射 open/close。覆寫共用指令會更新所有引用。",
   singleArchive:"請單獨匯入 IR Studio 備份或空調檔案。",
   invalid_pronto:"Pronto 載波或脈衝數量錯誤", invalid_yaml:"不支援 YAML 引用或自訂標籤",
   invalid_frequency:"載波頻率無效", mapping_conflict:"功能已有映射"
@@ -287,7 +287,7 @@ Object.assign(messages.ja, {
   destination:"インポート先", commandsCount:"件のコマンド", importedCount:"取り込み件数",
   batchDuplicate:"同じバッチに重複があります。名前を変更するか先の選択を解除してください。",
   overwrite:"重複を上書き", noSelection:"有効なコマンドまたは上書きする項目を選択してください。",
-  importHint:"重複は選択時のみ上書きします。機能が空欄の場合はボタンを作成します。スイッチ、照明、ファンには on/off（単一電源ボタンのファンは power_toggle）、カーテンには open/close を指定します。共有コマンドを上書きするとすべての参照先が変わります。",
+  importHint:"重複は選択時のみ上書きします。空欄は自動割り当てです。ボタンは任意で選択してください。スイッチ、照明、ファンには on/off（単一電源ボタンのファンは power_toggle）、カーテンには open/close を指定します。共有コマンドを上書きするとすべての参照先が変わります。",
   singleArchive:"バックアップとエアコン設定は個別に読み込んでください。",
   invalid_pronto:"Pronto の周波数またはパルス数が無効です", invalid_yaml:"YAML の参照やカスタムタグは使用できません",
   invalid_frequency:"搬送周波数が無効です", mapping_conflict:"機能は割り当て済みです"

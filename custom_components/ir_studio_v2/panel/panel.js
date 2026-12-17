@@ -1,10 +1,11 @@
+import { local, guess } from "./remote.js?v=2.0.0-beta.7";
 import { translate } from "./i18n.js";
 
 const domain = "ir_studio_v2";
 const pages = ["overview", "devices", "library", "catalogs", "virtual", "settings"];
 const kinds = ["climate", "cover", "fan", "light", "media_player", "switch", "button", "remote", "custom"];
 const standard = {
-  cover: ["open", "close", "stop"], fan: ["on", "off", "power_toggle", "oscillate_on", "oscillate_off", "button:Fan+", "button:Fan-", "button:Heat+", "button:Heat-", "button:Cool"],
+  cover: ["open", "close", "stop"], fan: ["on", "off", "power_toggle", "oscillate_on", "oscillate_off", "fan_up", "fan_down", "temperature_up", "temperature_down", "cool", "auto", "oscillate_toggle", "night_toggle", "info"],
   light: ["on", "off"], switch: ["on", "off"],
   media_player: ["on", "off", "mute", "volume_up", "volume_down", "play", "pause", "stop", "next", "previous"],
   remote: ["on", "off"],
@@ -26,6 +27,7 @@ class IRStudioPanel extends HTMLElement {
     this.folded = new Set();
     this.root.addEventListener("click", (event) => this.click(event));
     this.root.addEventListener("input", (event) => {
+      event.target.form?.querySelector("[data-preview]")?.replaceChildren();
       if (event.target.id === "search") this.renderLibrary();
     });
     this.root.addEventListener("change", (event) => {
@@ -54,6 +56,8 @@ class IRStudioPanel extends HTMLElement {
 
   set hass(value) {
     this.client = value;
+    const card = this.q("#live-remote");
+    if (card) card.hass = value;
     const language = value.locale?.language || value.language || "en";
     if (this.language !== language) {
       this.language = language;
@@ -65,7 +69,7 @@ class IRStudioPanel extends HTMLElement {
 
   get root() { return this.shadowRoot; }
   q(selector) { return this.root.querySelector(selector); }
-  t(key) { return translate(this.language, key); }
+  t(key) { return translate(this.language, local(this.language,key) === key ? key : local(this.language,key)); }
 
   connectedCallback() { this.connect(); }
 
@@ -324,8 +328,60 @@ class IRStudioPanel extends HTMLElement {
       const device = devices.get(item.device);
       return `<div class="row"><div><strong>${escape(item.name)}</strong>
       <small>${this.t(item.kind)} · ${escape(device ? `${device.name} · ${device.network}` : this.t("offline"))}</small></div>
+      ${item.kind === "button" ? "" : this.button("open_remote","remoteTitle",id)}
       ${this.button("virtual", "edit", id)}</div>`;
     }).join("") || `<p class="muted">${this.t("noneVirtual")}</p>`);
+  }
+
+  openRemote(id) {
+    const entity = Object.keys(this.client.states).find(key => this.client.states[key].attributes.ir_studio_id === id);
+    if (!entity) return this.notice("device_unavailable",true);
+    this.showDialog("remoteTitle", `<ir-studio-remote id="live-remote"></ir-studio-remote>
+      <textarea readonly rows="2"></textarea>
+      <div class="actions">${this.button("copy_card","copyCard")}${this.button("add_card","addCard")}</div>`);
+    const card=this.q("#live-remote");
+    card.setConfig({entity});
+    card.hass=this.client;
+    this.q("#dialog textarea").value="type: custom:ir-studio-remote\nentity: "+entity;
+  }
+
+  async dashboard() {
+    const entity=this.q("#live-remote").config.entity;
+    try {
+      const boards=await this.client.callWS({type:"lovelace/dashboards/list"});
+      const targets=[{url_path:null,title:"Lovelace"},...boards.filter(b=>b.mode==="storage")];
+      const node=this.q("#dialog");
+      const select=document.createElement("select");
+      for (const board of targets) {
+        let config;
+        try { config=await this.client.callWS({type:"lovelace/config",url_path:board.url_path}); }
+        catch { continue; }
+        for (const [index,view] of (config.views||[]).entries()) {
+          if (view.panel || view.type==="panel" || !(Array.isArray(view.cards)||view.type==="sections")) continue;
+          const option=new Option(board.title+" · "+(view.title||index+1),String(index));
+          option.board=board;option.snapshot=JSON.stringify(config);
+          select.add(option);
+        }
+      }
+      if(!select.length) return this.notice("manualCard",true);
+      const save=document.createElement("button");
+      save.type="button";save.textContent=this.t("saveChanges");
+      save.onclick=async()=>{
+        save.disabled=true;
+        try {
+          const opt=select.selectedOptions[0],url_path=opt.board.url_path;
+          const config=await this.client.callWS({type:"lovelace/config",url_path});
+          if(JSON.stringify(config)!==opt.snapshot)return this.notice("backup_preview_changed",true);
+          const view=config.views[Number(opt.value)], card={type:"custom:ir-studio-remote",entity};
+          if(view.type==="sections")(view.sections ||= []).push({type:"grid",cards:[card]});
+          else view.cards.push(card);
+          await this.client.callWS({type:"lovelace/config/save",url_path,config});
+          this.notice("notice");
+        } catch(error){this.notice(error.message,true)}
+      };
+      node.querySelector('[data-action="add_card"]').remove();
+      node.append(select,save);
+    }catch(error){this.notice(error.message,true)}
   }
 
   async searchCatalog(offset, filter) {
@@ -347,6 +403,7 @@ class IRStudioPanel extends HTMLElement {
   closeDialog() {
     this.batch = null;
     clearInterval(this.clock);
+    this.q("#dialog")?.querySelectorAll("ir-studio-remote").forEach(card=>card.remove());
     const session = this.learning;
     this.learning = null;
     if (session?.token && session.learner) {
@@ -519,6 +576,7 @@ class IRStudioPanel extends HTMLElement {
       <label>${this.t("functionName")}<input data-mapping-name value="${escape(action)}" maxlength="100" ${fixed ? "readonly" : "required"}></label>
       <label>${this.t("command")}<select data-mapping-command ${required[this.virtualEdit.kind]?.includes(action) ? "required" : ""}>
         ${this.options(options, command)}</select></label>
+      ${this.virtualEdit.kind==="button"?"":`<label><input type="checkbox" data-expose ${(this.virtualEdit.buttons || Object.keys(this.virtualEdit.record.button_ids||{})).includes(action)?"checked":""}> ${this.t("expose")}</label>`}
       ${this.button("test_mapping", "test")}
       ${fixed ? "" : this.button("remove_mapping", "remove", "", "danger")}
     </div>`;
@@ -536,16 +594,27 @@ class IRStudioPanel extends HTMLElement {
           <div class="actions">${this.button("test_virtual_climate", "testPowerOff")}</div>`;
       } else mapping.innerHTML = "";
       {
-        const codes = edit.draft || edit.record.actions || {};
+        const codes = Object.assign(Object.create(null),edit.draft || edit.record.actions || {});
+        if (!edit.id && edit.group && edit.kind!=="climate" && edit.draftGroup!==edit.group) {
+          for(const cmd of this.snapshot.commands.filter(c=>c.group_id===edit.group)){
+            let action=guess(cmd.name);
+            if(Object.hasOwn(codes,action))action=cmd.name;
+            if(Object.hasOwn(codes,action))action="custom:"+cmd.id;
+            codes[action]=cmd.id;
+          }
+        }
         const suggested = standard[edit.kind] || [];
         mapping.innerHTML += `<p class="muted">${this.t("mapHint")}</p>
           <div id="mapping-rows">${suggested.map((name) => this.mappingRow(name, codes[name], edit.group, true)).join("")}
           ${Object.entries(codes).filter(([key]) => !suggested.includes(key)).map(([name, code]) =>
             this.mappingRow(name, code, edit.group, false)).join("")}</div>
-          ${this.mappingPresets(edit.kind)}`;
+          ${this.mappingPresets(edit.kind)}
+          ${this.button("preview_remote","previewRemote")}<div data-preview></div>`;
         this.updatePresetField();
       }
     } else {
+      edit.draftGroup=edit.group;
+      edit.buttons = this.exposed(form);
       edit.draft = this.readMappings(form, false);
       this.q("#virtual-mapping").replaceChildren();
       edit.stage = 1;
@@ -614,6 +683,11 @@ class IRStudioPanel extends HTMLElement {
     return actions;
   }
 
+  exposed(form) {
+    return [...form.querySelectorAll("[data-expose]:checked")].map(input=>input.closest(".mapping"))
+      .filter(row=>row.querySelector("select").value).map(row=>row.querySelector("[data-mapping-name]").value.trim());
+  }
+
   async saveVirtual(form) {
     if (this.virtualEdit.stage === 1) {
       this.virtualStage(form, 2);
@@ -625,6 +699,11 @@ class IRStudioPanel extends HTMLElement {
     data.kind = this.virtualEdit.kind;
     for (const key of ["group", "catalog", "subtype"]) if (!data[key]) delete data[key];
     data.actions = actions;
+    data.buttons = data.kind==="button"?Object.keys(actions):this.exposed(form);
+    if(Object.keys(this.virtualEdit.record.button_ids||{}).some(key=>!data.buttons.includes(key))){
+      if(!confirm(this.t("confirm_remove")))return;
+      data.confirm_remove=true;
+    }
     if (this.virtualEdit.id) data.id = this.virtualEdit.id;
     if (await this.mutate("create_virtual", data)) {
       this.q("#dialog").close();
@@ -653,6 +732,40 @@ class IRStudioPanel extends HTMLElement {
     if (action === "import") {
       this.importGroup = id;
       return this.q("#file").click();
+    }
+    if (action === "preview_remote") {
+      const form=button.form, fields=form.elements;
+      const imported=form.id==="import-preview";
+      const device=this.snapshot.virtual[fields.destination?.value]?.device||fields.device.value;
+      if(!device)return this.notice("emitter_unavailable",true);
+      const actions=imported?Object.fromEntries(this.importRows(form).map(r=>[r.action,r.signal])):this.readMappings(form,true);
+      if(!actions)return;
+      const card=document.createElement("ir-studio-remote");
+      form.querySelector("[data-preview]").replaceChildren(card);
+      card.setConfig({entity:"preview"});
+      card.hass={language:this.language,states:{preview:{attributes:{friendly_name:this.t("previewRemote"),ir_actions:Object.keys(actions)}}},
+        callService:async(_,__,{action:key})=>{
+          const result=await this.mutate(imported?"test_import":"send",imported?{device,signal:actions[key]}:{device,command:actions[key]},false);
+          if(!result)throw Error();
+          this.showSend(result);
+        }};
+      card.scrollIntoView({block:"nearest"});
+      return;
+    }
+    if (action === "open_remote") return this.openRemote(id);
+    if (action === "add_card") return this.dashboard();
+    if (action === "copy_card") {
+      const field=this.q("#dialog textarea");
+      field.select();
+      try {await navigator.clipboard.writeText(field.value);this.notice("notice")}
+      catch {this.notice("manualCard")}
+      return;
+    }
+    if (action === "try_import") {
+      const section=button.closest("[data-file]"),form=button.form;
+      const device=this.snapshot.virtual[form.elements.destination.value]?.device||form.elements.device.value;
+      if (!device) return this.notice("emitter_unavailable",true);
+      return this.mutate("test_import",{device,signal:this.batch[section.dataset.file].rows[button.closest("[data-code]").dataset.code].signal},false).then(result=>{if(result)this.showSend(result)});
     }
     if (action === "export") return this.download(id);
     if (action === "backup_export") return this.exportBackup();
@@ -727,7 +840,7 @@ class IRStudioPanel extends HTMLElement {
     if (action === "virtual") return this.virtualDialog(id);
     if (action === "virtual_back") return this.virtualStage(this.q("#virtual-wizard"), 1);
     if (action === "add_mapping") return this.addMapping();
-    if (action === "remove_mapping") return button.closest(".mapping").remove();
+    if (action === "remove_mapping") {button.form.querySelector("[data-preview]")?.replaceChildren();return button.closest(".mapping").remove();}
     if (action === "test_mapping") {
       const command = button.closest(".mapping").querySelector("[data-mapping-command]").value;
       const device = this.q("#virtual-wizard").elements.device.value;
@@ -927,9 +1040,12 @@ class IRStudioPanel extends HTMLElement {
           `<div class="row" data-code="${j}">
           <label><input type="checkbox" data-include checked> ${row.signal.modulation} Hz</label>
           <label>${t("command")}<input data-name maxlength="100" value="${escape(row.name)}"></label>
-          <label>${t("functionName")}<input data-action-name maxlength="100" placeholder="button:${escape(row.name)}"></label>
+          <label>${t("functionName")}<input data-action-name maxlength="100" placeholder="${escape(guess(row.name))}"></label>
+          <label data-extra><input type="checkbox" data-expose> ${t("expose")}</label>
+          ${this.button("try_import","test")}
           <small data-repeated hidden>${t("batchDuplicate")}</small><label hidden><input type="checkbox" data-overwrite> ${t("overwrite")}</label></div>`).join("")}
       </section>`).join("")}
+      ${native?"":this.button("preview_remote","previewRemote")}<div data-preview></div>
       <button class="primary" type="submit">${t("importFile")}</button></form>`);
     const form = this.q("#import-preview");
     if (!native) {
@@ -941,6 +1057,7 @@ class IRStudioPanel extends HTMLElement {
   importRows(form) {
     const destination = form.elements.destination.value;
     const record = this.snapshot.virtual[destination];
+    this.q('[data-action="preview_remote"]').hidden = destination === "library";
     this.q("#import-new").hidden = destination !== "new";
     this.q("#import-catalog").hidden = form.elements.kind.value !== "climate";
     const rows = [];
@@ -953,9 +1070,10 @@ class IRStudioPanel extends HTMLElement {
       for (const div of section.querySelectorAll("[data-code]")) {
         const name = div.querySelector("[data-name]").value.trim();
         const field = div.querySelector("[data-action-name]");
-        const toggle = destination === "new" && form.elements.kind.value === "fan" &&
-          file.brand === "Dyson" && file.model === "HP10" && file.rows[div.dataset.code].name === "Power";
-        field.placeholder = toggle ? "power_toggle" : "button:" + name;
+        const suggested=guess(name);
+        field.placeholder = !field.value.trim() && mappings.has(suggested.toLowerCase()) ? name : suggested;
+        div.querySelector("[data-extra]").hidden = destination==="library" || (record?.kind||form.elements.kind.value)==="button";
+        div.querySelector("button").hidden = destination==="library";
         const action = field.value.trim() || field.placeholder;
         const id = JSON.stringify([group,name]).toLowerCase();
         const overwrite = div.querySelector("[data-overwrite]");
@@ -970,7 +1088,7 @@ class IRStudioPanel extends HTMLElement {
         if (repeated || !div.querySelector("[data-include]").checked || (conflict && !overwrite.checked)) continue;
         selected.add(id);
         mappings.add(alias);
-        rows.push({group,name,action,overwrite:conflict,signal:file.rows[div.dataset.code].signal});
+        rows.push({group,name,action,button:div.querySelector("[data-expose]").checked,overwrite:conflict,signal:file.rows[div.dataset.code].signal});
       }
     }
     return rows;

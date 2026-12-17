@@ -14,6 +14,36 @@ import aiohttp
 from core_smoke import API, BASE, DOMAIN, NATIVE, entity
 from playwright.async_api import async_playwright, expect
 
+MAPPING = dict(
+    zip(
+        [
+            "Power",
+            "Info",
+            "Fan+",
+            "Fan-",
+            "Heat+",
+            "Heat-",
+            "Auto",
+            "Cool",
+            "Oscillate",
+            "Night",
+        ],
+        [
+            "power_toggle",
+            "info",
+            "fan_up",
+            "fan_down",
+            "temperature_up",
+            "temperature_down",
+            "auto",
+            "cool",
+            "oscillate_toggle",
+            "night_toggle",
+        ],
+        strict=True,
+    )
+)
+
 
 async def browser_test(sample, emitter, name):
     token = json.loads(os.environ["IR_BROWSER_TOKENS"])
@@ -60,6 +90,8 @@ async def browser_test(sample, emitter, name):
         await form.locator("[name=deviceName]").fill(name)
         for i, field in enumerate(await form.locator("[data-group-name]").all()):
             await field.fill(name + str(i))
+        await form.locator("[data-action=preview_remote]").click()
+        await expect(form.locator("ir-studio-remote button")).to_have_count(14)
         await form.locator("[type=submit]").click()
         await expect(form).not_to_be_visible()
         assert not errors, errors
@@ -108,9 +140,7 @@ async def run():
                 if line.startswith("name: "):
                     key = line[6:]
                 if line.startswith("data: "):
-                    uid = record["actions"][
-                        "power_toggle" if key == "Power" else "button:" + key
-                    ]
+                    uid = record["actions"][MAPPING[key]]
                     sig = dict(
                         timings=[
                             int(x) * (-1) ** i for i, x in enumerate(line[6:].split())
@@ -131,12 +161,31 @@ async def run():
                 "ir_emitter",
                 saved[record["actions"]["power_toggle"]]["signal"],
             )
+            assert not record.get("button_ids")
+            primary = entity(entries, fan_id)
+            assert (
+                len([e for e in entries if e.get("device_id") == primary["device_id"]])
+                == 1
+            )
+            await api.service(
+                DOMAIN, "send_action", entity_id=primary["entity_id"], action="fan_up"
+            )
+            await api.packet(
+                f"{NATIVE}/shared-name/set",
+                "ir_emitter",
+                saved[record["actions"]["fan_up"]]["signal"],
+            )
+            selection = [MAPPING[k] for k in ["Fan+", "Fan-", "Heat+", "Heat-", "Cool"]]
+            await api.mutate("create_virtual", **record, id=fan_id, buttons=selection)
+            edited = (await api.state())["virtual"][fan_id]
+            assert set(edited["button_ids"]) == set(selection)
+            entries = await api.entities()
             for step in ("Fan+", "Fan-", "Heat+", "Heat-", "Cool"):
-                action = "button:" + step
+                action = MAPPING[step]
                 await api.service(
                     "button",
                     "press",
-                    entity_id=entity(entries, record["button_ids"][action])[
+                    entity_id=entity(entries, edited["button_ids"][action])[
                         "entity_id"
                     ],
                 )
@@ -145,6 +194,21 @@ async def run():
                     "ir_emitter",
                     saved[record["actions"][action]]["signal"],
                 )
+            await api.mutate(
+                "create_virtual",
+                **record,
+                id=fan_id,
+                buttons=[],
+                failure="confirm_remove",
+            )
+            await api.mutate(
+                "create_virtual", **record, id=fan_id, buttons=[], confirm_remove=True
+            )
+            assert (
+                primary["entity_id"]
+                == entity(await api.entities(), fan_id)["entity_id"]
+            )
+            assert not (await api.state())["virtual"][fan_id].get("button_ids")
             print("PASS toggle, relative speed, heat steps and cooling")
             print(
                 "PASS five formats, new device, 10 HP10 signals persisted and delivered over MQTT"

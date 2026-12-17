@@ -10,3 +10,16 @@ send:
       example: "dfcbdcf664a94b6191f179954727ea2b"
       selector:
         text:
+send_action:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: ir_studio_v2
+          domain: [fan, climate, media_player, remote, switch, light, cover]
+    action:
+      required: true
+      example: fan_up
+      selector:
+        text:

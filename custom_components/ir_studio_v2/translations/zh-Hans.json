@@ -25,6 +25,31 @@
           "description": "导出的共享指令库中已保存指令的 ID。"
         }
       }
+    },
+    "send_action": {
+      "name": "发送设备功能",
+      "description": "通过绑定的发射器发送一条映射指令。",
+      "fields": {
+        "entity_id": {
+          "name": "虚拟设备实体",
+          "description": "虚拟设备实体 (fan.dyson_hp10)"
+        },
+        "action": {
+          "name": "功能名称",
+          "description": "功能名称 (fan_up)"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "device_unavailable": {
+      "message": "虚拟设备不可用。"
+    },
+    "command_unavailable": {
+      "message": "未映射此功能。"
+    },
+    "emitter_unavailable": {
+      "message": "绑定的发射器不可用。"
     }
   }
 }

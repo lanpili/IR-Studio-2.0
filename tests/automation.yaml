@@ -1,0 +1,10 @@
+# Disposable test container only. Include under automation: in configuration.yaml.
+- alias: IR Studio test action
+  triggers:
+    - trigger: event
+      event_type: ir_studio_test_action
+  actions:
+    - action: ir_studio_v2.send_action
+      data:
+        entity_id: "{{ trigger.event.data.entity }}"
+        action: fan_down

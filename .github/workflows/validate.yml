@@ -24,3 +24,4 @@ jobs:
           python-version: '3.14'
       - run: python -m compileall -q custom_components tests
       - run: for file in custom_components/ir_studio_v2/panel/*.js; do node --input-type=module --check < "$file" || exit 1; done
+      - run: node tests/mapping.mjs

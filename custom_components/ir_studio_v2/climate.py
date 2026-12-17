@@ -101,7 +101,7 @@ class StudioClimate(VirtualDevice, RestoreClimate):
 
     @property
     def extra_state_attributes(self):
-        return {"last_hvac_mode": self.last_mode}
+        return {**super().extra_state_attributes, "last_hvac_mode": self.last_mode}
 
     def valid_temp(self, value):
         return type(value) in (int, float) and self.min_temp <= value <= self.max_temp

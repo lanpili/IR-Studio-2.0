@@ -6,12 +6,15 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import voluptuous as vol
 import yaml
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service import async_register_admin_service
 
@@ -36,7 +39,7 @@ from .library import BUNDLED_ID, MAX_CATALOGS, MAX_COMMANDS, import_document
 from .matching import catalog_signals
 from .runtime import CHANGED
 from .signals import Signal
-from .virtual import KINDS, REQUIRED_ACTIONS, action_commands
+from .virtual import KINDS, REQUIRED_ACTIONS, action_commands, mapped_actions
 
 STATIC = f"/{DOMAIN}_assets"
 ID = vol.All(str, vol.Match(r"^[0-9a-f]{32}$"))
@@ -49,6 +52,64 @@ async def register(hass):
     hass.http.register_view(BackupView(get_studio, virtual_record))
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC, str(Path(__file__).parent / "panel"), False)]
+    )
+
+    async def send_action(call):
+        entity_id = call.data["entity_id"]
+        registry = er.async_get(hass)
+        entry = registry.async_get(entity_id)
+        studio = get_studio(hass)
+        if (
+            entry is None
+            or entry.platform != DOMAIN
+            or entry.disabled
+            or not hass.states.get(entity_id)
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="device_unavailable"
+            )
+        key = entry.unique_id
+        record = studio.library.data["virtual"].get(key)
+        if not record or call.data["action"] not in mapped_actions(
+            studio.library.data, record
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="command_unavailable"
+            )
+        emitter = registry.async_get_entity_id(
+            "infrared", DOMAIN, record["device"] + "_emitter"
+        )
+        if not emitter:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="emitter_unavailable"
+            )
+        if user_id := call.context.user_id:
+            user = await hass.auth.async_get_user(user_id)
+            if (
+                not user
+                or not user.is_active
+                or not all(
+                    user.permissions.check_entity(e, POLICY_CONTROL)
+                    for e in (entity_id, emitter)
+                )
+            ):
+                raise Unauthorized()
+        if studio.library.data["virtual"].get(key) != record:
+            raise HomeAssistantError("device_unavailable")
+        await virtual_action(
+            studio, {"id": key, "action": call.data["action"]}, call.context
+        )
+
+    hass.services.async_register(
+        DOMAIN,
+        "send_action",
+        send_action,
+        schema=vol.Schema(
+            {
+                vol.Required("entity_id"): cv.entity_id,
+                vol.Required("action"): COMMAND_REFERENCE,
+            }
+        ),
     )
 
     async def send(call):
@@ -67,6 +128,7 @@ async def register(hass):
 
 @callback
 def add_panel(hass):
+    frontend.add_extra_js_url(hass, f"{STATIC}/remote.js?v={VERSION}")
     frontend.async_register_built_in_panel(
         hass,
         "custom",
@@ -399,6 +461,10 @@ def inspect_file(source, filename):
         raise ValueError(f"Invalid document: {str(err)[:160]}") from err
 
 
+async def test_import(studio, data, context):
+    return await studio.send(data["device"], Signal.from_dict(data["signal"]), context)
+
+
 async def preview_file(studio, data, _context):
     result = await studio.hass.async_add_executor_job(
         inspect_file, data["source"], data["filename"]
@@ -417,6 +483,7 @@ async def commit_import(studio, data, _context):
         if data.get("existing") and not old:
             raise ValueError("device_unavailable")
         actions = dict((old or {}).get("actions", {}))
+        buttons = set((old or {}).get("button_ids", {}))
         if target and not old and len(library["virtual"]) >= 100:
             raise ValueError("device_limit")
         seen = set()
@@ -455,9 +522,15 @@ async def commit_import(studio, data, _context):
                     raise ValueError(f"{action}: mapping_conflict")
                 mapped.add(action)
                 actions[action] = uid
+                if row.get("button"):
+                    buttons.add(action)
         if target or old:
             library["virtual"][key] = virtual_record(
-                studio, library, key, {**(old or target), "actions": actions}, old
+                studio,
+                library,
+                key,
+                {**(old or target), "actions": actions, "buttons": list(buttons)},
+                old,
             )
         fit_library(library)
 
@@ -725,11 +798,13 @@ def virtual_record(studio, library, key, data, old):
         record["actions"] = clean
     if kind in {"remote", "custom"} and not action_commands(library, record):
         raise ValueError("command_unavailable")
-    buttons = [
-        action for action in clean if kind == "button" or action.startswith("button:")
-    ]
+    previous = (old or {}).get("button_ids", {})
+    buttons = list(clean) if kind == "button" else data.get("buttons", list(previous))
+    if set(previous).difference(buttons) and not data.get("confirm_remove"):
+        raise ValueError("confirm_remove")
+    if not set(buttons).issubset(clean):
+        raise ValueError("command_unavailable")
     if buttons:
-        previous = (old or {}).get("button_ids", {})
         remaining = {name: uid for name, uid in previous.items() if name not in buttons}
         button_ids = {}
         for action in buttons:
@@ -837,6 +912,10 @@ ACTIONS = {
         },
     ),
     "delete": (delete_command, {vol.Required("command"): ID}),
+    "test_import": (
+        test_import,
+        {vol.Required("device"): ID, vol.Required("signal"): dict},
+    ),
     "preview_file": (
         preview_file,
         {vol.Required("source"): str, vol.Required("filename"): str},
@@ -853,6 +932,7 @@ ACTIONS = {
                         vol.Required("signal"): dict,
                         vol.Required("action"): str,
                         vol.Required("overwrite"): bool,
+                        vol.Optional("button"): bool,
                     }
                 ],
                 vol.Length(min=1, max=1000),
@@ -923,6 +1003,8 @@ ACTIONS = {
             vol.Optional("catalog"): str,
             vol.Optional("group"): ID,
             vol.Optional("actions"): {str: ID},
+            vol.Optional("buttons"): [str],
+            vol.Optional("confirm_remove"): bool,
             vol.Optional("open"): ID,
             vol.Optional("close"): ID,
             vol.Optional("stop"): ID,

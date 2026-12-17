@@ -25,6 +25,31 @@
           "description": "The saved command ID from the exported shared library."
         }
       }
+    },
+    "send_action": {
+      "name": "Send mapped action",
+      "description": "Send one mapped command through the bound transmitter.",
+      "fields": {
+        "entity_id": {
+          "name": "Virtual entity",
+          "description": "Virtual entity (fan.dyson_hp10)"
+        },
+        "action": {
+          "name": "Action name",
+          "description": "Action name (fan_up)"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "device_unavailable": {
+      "message": "Virtual device unavailable."
+    },
+    "command_unavailable": {
+      "message": "Action not mapped."
+    },
+    "emitter_unavailable": {
+      "message": "Bound transmitter unavailable."
     }
   }
 }

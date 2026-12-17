@@ -48,6 +48,22 @@ def setup_virtual(entry, kind, entity_type, async_add_entities):
             add(key, record)
 
 
+def mapped_actions(library, record):
+    """Include legacy remotes bound directly to a group."""
+    actions = list(record.get("actions", {}))
+    if (
+        record["kind"] in {"remote", "custom"}
+        and record.get("group") in library["groups"]
+    ):
+        taken = {name_key(k) for k in actions}
+        actions.extend(
+            c["name"]
+            for c in group_commands(library, record["group"]).values()
+            if name_key(c["name"]) not in taken
+        )
+    return actions
+
+
 def action_commands(library, record):
     group = record.get("group")
     names = {}
@@ -104,6 +120,16 @@ class VirtualDevice(RestoreEntity):
     @callback
     def refresh(self):
         self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self):
+        if self.unique_id != self.device_key:
+            return {}
+        return {
+            "ir_actions": mapped_actions(self.studio.library.data, self.record),
+            "ir_studio_id": self.device_key,
+            "ir_route": self.record["device"],
+        }
 
     def mapping(self, action):
         return self.record.get("actions", {}).get(action)

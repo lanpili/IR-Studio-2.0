@@ -25,6 +25,31 @@
           "description": "匯出的共用指令庫中已儲存指令的 ID。"
         }
       }
+    },
+    "send_action": {
+      "name": "傳送裝置功能",
+      "description": "透過綁定的發射器傳送一條映射指令。",
+      "fields": {
+        "entity_id": {
+          "name": "虛擬裝置實體",
+          "description": "虛擬裝置實體 (fan.dyson_hp10)"
+        },
+        "action": {
+          "name": "功能名稱",
+          "description": "功能名稱 (fan_up)"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "device_unavailable": {
+      "message": "虛擬裝置無法使用。"
+    },
+    "command_unavailable": {
+      "message": "尚未映射此功能。"
+    },
+    "emitter_unavailable": {
+      "message": "綁定的發射器無法使用。"
     }
   }
 }

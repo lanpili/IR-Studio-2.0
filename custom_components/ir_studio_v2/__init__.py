@@ -5,7 +5,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 
 from . import api
-from .const import DOMAIN, PLATFORMS
+from .const import DOMAIN, PLATFORMS, VERSION
 from .library import Library
 from .runtime import Studio
 
@@ -33,6 +33,7 @@ async def async_unload_entry(hass, entry: IRStudioEntry):
     await entry.runtime_data.stop()
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
+    frontend.remove_extra_js_url(hass, f"{api.STATIC}/remote.js?v={VERSION}")
     frontend.async_remove_panel(hass, DOMAIN)
     return True
 

@@ -25,6 +25,31 @@
           "description": "エクスポート済み共有ライブラリのコマンド ID。"
         }
       }
+    },
+    "send_action": {
+      "name": "操作を送信",
+      "description": "設定された送信機からコマンドを送信します。",
+      "fields": {
+        "entity_id": {
+          "name": "仮想デバイス",
+          "description": "仮想デバイス (fan.dyson_hp10)"
+        },
+        "action": {
+          "name": "操作名",
+          "description": "操作名 (fan_up)"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "device_unavailable": {
+      "message": "機器を利用できません。"
+    },
+    "command_unavailable": {
+      "message": "操作が設定されていません。"
+    },
+    "emitter_unavailable": {
+      "message": "送信機を利用できません。"
     }
   }
 }

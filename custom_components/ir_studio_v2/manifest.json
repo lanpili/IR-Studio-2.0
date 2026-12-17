@@ -1,12 +1,20 @@
 {
   "domain": "ir_studio_v2",
   "name": "IR Studio 2.0",
-  "version": "2.0.0-beta.6",
+  "codeowners": [
+    "@lanpili"
+  ],
   "config_flow": true,
-  "dependencies": ["frontend", "http", "infrared", "mqtt", "websocket_api"],
+  "dependencies": [
+    "frontend",
+    "http",
+    "infrared",
+    "mqtt",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/lanpili/IR-Studio-2.0",
-  "issue_tracker": "https://github.com/lanpili/IR-Studio-2.0/issues",
-  "codeowners": ["@lanpili"],
   "integration_type": "hub",
-  "iot_class": "local_push"
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/lanpili/IR-Studio-2.0/issues",
+  "version": "2.0.0-beta.7"
 }
