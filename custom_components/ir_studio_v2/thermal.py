@@ -35,7 +35,6 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
     _attr_min_temp = 1
     _attr_max_temp = 37
     _attr_target_temperature_step = 1
-    _attr_hvac_modes = [HVACMode.OFF, HVACMode.FAN_ONLY, HVACMode.HEAT]
 
     def __init__(self, studio, key, record):
         super().__init__(studio, key, record)
@@ -43,6 +42,17 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
         self.unsubscribe = None
         self.last_send = 0
         self.reset()
+
+        self.configure_modes()
+
+    def configure_modes(self):
+        self.cool_mode = (
+            HVACMode.COOL if self.record.get("homekit_modes") else HVACMode.FAN_ONLY
+        )
+        modes = [HVACMode.OFF, self.cool_mode, HVACMode.HEAT]
+        if self.record.get("homekit_modes") and self.mapping("auto"):
+            modes.append(HVACMode.AUTO)
+        self._attr_hvac_modes = modes
 
     @property
     def extra_state_attributes(self):
@@ -63,6 +73,7 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
         self.set_level(None)
         self._attr_swing_mode = None
         self._attr_preset_mode = None
+        self.before_auto = None
         self.resume = None
 
     async def async_added_to_hass(self):
@@ -83,6 +94,7 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
             return
         self.bound = self.record
         self.reset()
+        self.configure_modes()
         self._attr_supported_features = (
             Feature.TARGET_TEMPERATURE
             | Feature.FAN_MODE
@@ -143,10 +155,14 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
 
     async def calibrate(self, data):
         async with self.lock:
-            self._attr_hvac_mode = HVACMode(data["mode"])
+            mode = HVACMode(data["mode"])
+            if mode not in self.hvac_modes:
+                raise ValueError("invalid_mode")
+            self.before_auto = None
+            self._attr_hvac_mode = mode
             self.resume = None
             self._attr_native_target_temperature = data.get("temperature")
-            self.set_level(data.get("speed"))
+            self.set_level("auto" if mode == HVACMode.AUTO else data.get("speed"))
             self._attr_swing_mode = data.get("swing")
             self._attr_preset_mode = data.get("night")
             self.async_write_ha_state()
@@ -159,14 +175,23 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
                 self.resume = self.hvac_mode
                 self._attr_hvac_mode = HVACMode.OFF
         elif key in ("cool", "heat"):
-            self._attr_hvac_mode = HVACMode.FAN_ONLY if key == "cool" else HVACMode.HEAT
+            if self.hvac_mode == HVACMode.AUTO:
+                self.set_level(None)
+            self._attr_hvac_mode = self.cool_mode if key == "cool" else HVACMode.HEAT
         elif key == "auto":
+            if HVACMode.AUTO in self.hvac_modes and self.hvac_mode != HVACMode.AUTO:
+                self.before_auto = (
+                    self.hvac_mode if self.hvac_mode != HVACMode.OFF else None
+                )
+                self._attr_hvac_mode = HVACMode.AUTO
             self.set_level("auto")
         elif key == "night_toggle" and self.preset_mode:
             self._attr_preset_mode = "none" if self.preset_mode == "sleep" else "sleep"
         elif key == "oscillate_toggle" and self.swing_mode:
             self._attr_swing_mode = "off" if self.swing_mode == "on" else "on"
         elif key in ("fan_up", "fan_down"):
+            if self.hvac_mode == HVACMode.AUTO:
+                self._attr_hvac_mode = self.before_auto
             self.set_level(
                 max(1, min(10, self.level + STEPS[key])) if self.level else None
             )
@@ -230,8 +255,10 @@ class RelativeClimate(VirtualDevice, ClimateEntity):
         keys = ["power_toggle"] if self.hvac_mode == HVACMode.OFF else []
         if keys and self.resume == mode:
             return keys
-        if mode == HVACMode.FAN_ONLY:
+        if mode == self.cool_mode:
             return keys + ["cool"]
+        if mode == HVACMode.AUTO and mode in self.hvac_modes:
+            return keys + ["auto"]
         need(mode == HVACMode.HEAT)
         if self.mapping("heat"):
             return keys + ["heat"]

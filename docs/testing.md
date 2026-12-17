@@ -1,5 +1,11 @@
 # 测试记录
 
+## Beta.9
+
+在独立 HA Core 2026.12.0、Chromium、Mosquitto 及 aiohomekit 环境按 Beta.8 步骤复跑 thermal_smoke.py 和 homekit_smoke.py。前者先验证默认 fan_only，随后从面板编辑同一设备，启用增强选项并重新校准。验证实体 ID 保持不变，模式为 off、cool、heat、auto，重复请求 auto 不重复发码。
+
+配对客户端向原生 HeaterCooler 的 TargetHeaterCoolerState（B2）分别写入 2 与 0。MQTT 分别收到一次 HP10 Cool 和 Auto，逐条核对信号且没有多余指令。另验证制热目标、风量、自动风量、摆风、电源以及普通空调和窗帘。测试覆盖新配对的桥接协议，未在实体 HP10 或 iPhone 上验证，也未验证既有配对的苹果家庭缓存刷新。
+
 ## Beta.8
 
 隔离环境为 HA Core 2026.12.0、Mosquitto、Chromium 和 aiohomekit。使用 Beta.6 记录的 HP10 文件。模拟 Zigbee2MQTT 清单和外部温度传感器，实际订阅 MQTT 消息并检查载荷。

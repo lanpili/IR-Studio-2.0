@@ -1,4 +1,4 @@
-import { local, guess } from "./remote.js?v=2.0.0-beta.8";
+import { local, guess } from "./remote.js?v=2.0.0-beta.9";
 import { translate } from "./i18n.js";
 
 const domain = "ir_studio_v2";
@@ -342,6 +342,8 @@ class IRStudioPanel extends HTMLElement {
     if(item.sensor&&!sensors.some(s=>s.id===item.sensor))sensors.push({id:item.sensor,name:item.sensor});
     return `<div data-thermal hidden class="stack">
       <label>${this.t("roomSensor")}<select name="sensor">${this.options(sensors,item.sensor)}</select></label>
+      <label><input type="checkbox" name="homekit_modes" ${item.homekit_modes?"checked":""}> ${this.t("enhancedModes")}</label>
+      <small>${this.t("enhancedHint")}</small>
       <label><input type="checkbox" name="heat_step" ${item.heat_step?"checked":""}> ${this.t("heatStep")}</label>
       <small>${this.t("thermalHint")}</small></div>`;
   }
@@ -355,7 +357,7 @@ class IRStudioPanel extends HTMLElement {
     const temp=a.temperature==null?"":Math.round(this.client.config.unit_system.temperature==="°F"?(a.temperature-32)*5/9:a.temperature);
     this.showDialog("calibrate",`<form class="stack" id="calibration" data-id="${id}">
       <small>${this.t("observed")}</small>
-      ${field("mode","observedMode",[["off","off"],["fan_only","cool"],["heat","heat"]],state?.state,true)}
+      ${field("mode","observedMode",[["off","off"],[record.homekit_modes?"cool":"fan_only","cool"],["heat","heat"],...(record.homekit_modes&&record.actions.auto?[["auto","auto"]]:[])],state?.state,true)}
       <label>${this.t("observedTemp")}<input name="temperature" type="number" min="1" max="37" step="1" value="${temp}"></label>
       ${field("speed","observedFan",Array.from({length:10},(_,i)=>[String(i+1),String(i+1)]).concat(record.actions.auto?[["auto","auto"]]:[]),a.estimated_fan_level?String(a.estimated_fan_level):a.fan_mode)}
       ${record.actions.oscillate_toggle?field("swing","oscillate_toggle",[["on","on"],["off","off"]],a.swing_mode):""}
@@ -730,8 +732,10 @@ class IRStudioPanel extends HTMLElement {
     const data = toData(form);
     data.kind = this.virtualEdit.kind;
     if(data.kind!=="thermal" || !data.sensor)delete data.sensor;
-    if(data.kind==="thermal")data.heat_step=form.elements.heat_step.checked;
-    else delete data.heat_step;
+    for(const key of ["heat_step","homekit_modes"]){
+      if(data.kind==="thermal")data[key]=form.elements[key].checked;
+      else delete data[key];
+    }
     for (const key of ["group", "catalog", "subtype"]) if (!data[key]) delete data[key];
     data.actions = actions;
     data.buttons = data.kind==="button"?Object.keys(actions):this.exposed(form);
@@ -1155,6 +1159,7 @@ class IRStudioPanel extends HTMLElement {
         if(fields.kind.value==="thermal"){
           if(fields.sensor.value)data.target.sensor=fields.sensor.value;
           data.target.heat_step=fields.heat_step.checked;
+          data.target.homekit_modes=fields.homekit_modes.checked;
         }
         if (fields.kind.value === "climate") data.target.catalog = fields.catalog.value;
       } else if (destination !== "library") data.existing = destination;

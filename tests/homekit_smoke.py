@@ -160,6 +160,11 @@ async def run():
                         ("29", 50, "fan_up", 2),
                         ("B6", 1, "oscillate_toggle", 1),
                         ("BF", 1, "auto", 1),
+                        *(
+                            [("B2", 2, "cool", 1), ("B2", 0, "auto", 1)]
+                            if record.get("homekit_modes")
+                            else []
+                        ),
                         ("B0", 0, "power_toggle", 1),
                     ]:
                         char = chars[characteristic]

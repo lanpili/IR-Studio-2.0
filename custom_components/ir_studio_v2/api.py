@@ -818,6 +818,8 @@ def virtual_record(studio, library, key, data, old):
             if not isinstance(sensor, str) or not sensor.startswith("sensor."):
                 raise ValueError("invalid_sensor")
             record["sensor"] = cv.entity_id(sensor)
+        if data.get("homekit_modes") is True:
+            record["homekit_modes"] = True
         if data.get("heat_step") is True:
             record["heat_step"] = True
     buttons = list(clean) if kind == "button" else data.get("buttons", list(previous))
@@ -978,6 +980,7 @@ ACTIONS = {
                 vol.Optional("catalog"): str,
                 vol.Optional("sensor"): str,
                 vol.Optional("heat_step"): bool,
+                vol.Optional("homekit_modes"): bool,
             },
         },
     ),
@@ -1027,7 +1030,7 @@ ACTIONS = {
         calibrate,
         {
             vol.Required("id"): ID,
-            vol.Required("mode"): vol.In(["off", "heat", "fan_only"]),
+            vol.Required("mode"): vol.In(["off", "heat", "fan_only", "cool", "auto"]),
             vol.Optional("temperature"): vol.All(int, vol.Range(min=1, max=37)),
             vol.Optional("speed"): vol.In(["auto", *[str(i) for i in range(1, 11)]]),
             vol.Optional("swing"): vol.In(["on", "off"]),
@@ -1049,6 +1052,7 @@ ACTIONS = {
             vol.Optional("catalog"): str,
             vol.Optional("sensor"): str,
             vol.Optional("heat_step"): bool,
+            vol.Optional("homekit_modes"): bool,
             vol.Optional("group"): ID,
             vol.Optional("actions"): {str: ID},
             vol.Optional("buttons"): [str],

@@ -130,6 +130,23 @@ async def run():
             await control("turn_off")
             await api.state()
             assert not any(e["event"].get("topic") == topic for e in api.events)
+            assert "fan_only" in first["attributes"]["hvac_modes"]
+            await browser(record, codes, name, edit=True)
+            assert entity(await api.entities(), key)["entity_id"] == target
+            assert (await current())["attributes"]["hvac_modes"] == [
+                "off",
+                "cool",
+                "heat",
+                "auto",
+            ]
+            await control("set_hvac_mode", hvac_mode="cool")
+            await packet("cool")
+            await control("set_hvac_mode", hvac_mode="auto")
+            await packet("auto")
+            await control("set_hvac_mode", hvac_mode="auto")
+            assert (await current())["state"] == "auto"
+            assert not any(e["event"].get("topic") == topic for e in api.events)
+            print("PASS opt-in on existing device, stable ID and idempotent auto")
             await api.mutate(
                 "calibrate",
                 id=key,
@@ -143,7 +160,7 @@ async def run():
             print(target)
 
 
-async def browser(record, codes, name):
+async def browser(record, codes, name, edit=False):
     token = json.loads(os.environ["IR_BROWSER_TOKENS"])
     token.update(
         hassUrl=BASE, clientId=BASE + "/", expires=1000 * (time() + token["expires_in"])
@@ -166,15 +183,27 @@ async def browser(record, codes, name):
         )
         page.set_default_timeout(7000)
         await panel.locator("nav").get_by_text("Virtual devices", exact=True).click()
-        await panel.get_by_role("button", name="Create device").click()
         form = panel.locator("#virtual-wizard")
-        await form.locator("[name=name]").fill(name)
-        await form.locator("[name=kind]").select_option("thermal")
-        await form.locator("[name=device]").select_option(record["device"])
-        await form.locator("[name=group]").select_option(
-            codes[record["actions"]["fan_up"]]["group"]
-        )
-        await form.locator("[name=sensor]").select_option("sensor.ir_fixture")
+        if edit:
+            await (
+                panel.locator("#virtual .row")
+                .filter(has_text=name)
+                .locator('[data-action="virtual"]')
+                .click()
+            )
+            option = form.locator("[name=homekit_modes]")
+            assert not await option.is_checked()
+            await option.check()
+        else:
+            await panel.get_by_role("button", name="Create device").click()
+            form = panel.locator("#virtual-wizard")
+            await form.locator("[name=name]").fill(name)
+            await form.locator("[name=kind]").select_option("thermal")
+            await form.locator("[name=device]").select_option(record["device"])
+            await form.locator("[name=group]").select_option(
+                codes[record["actions"]["fan_up"]]["group"]
+            )
+            await form.locator("[name=sensor]").select_option("sensor.ir_fixture")
         await form.locator("#virtual-submit").click()
         await form.locator("#virtual-submit").click()
         await expect(form).not_to_be_visible()

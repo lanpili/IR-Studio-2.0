@@ -16,5 +16,5 @@
   "integration_type": "hub",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/lanpili/IR-Studio-2.0/issues",
-  "version": "2.0.0-beta.8"
+  "version": "2.0.0-beta.9"
 }

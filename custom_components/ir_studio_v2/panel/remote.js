@@ -1,5 +1,9 @@
 // Shared by the Lovelace card, its editor and the IR Studio wizard.
 const labels = {
+  enhancedModes:["Enhanced HomeKit modes","增强 HomeKit 兼容模式","增強 HomeKit 相容模式","HomeKit 互換モードを拡張"],
+  enhancedHint:["Cool sends fan-only air. Auto uses automatic airflow if mapped. Recalibrate and reload HomeKit Bridge after saving.","制冷仅送风，自动对应自动风量（需映射 Auto）。保存后请重新校准并重新加载 HomeKit Bridge。","製冷僅送風，自動對應自動風量（需映射 Auto）。儲存後請重新校準並重新載入 HomeKit Bridge。","冷房は送風のみ、自動は自動風量です（Auto の設定が必要）。保存後に再校正し HomeKit Bridge を再読み込みしてください。"],
+  invalid_mode:["Check the configured modes.","请检查设备模式设置。","請檢查裝置模式設定。","モード設定を確認してください。"],
+
   thermal: [
     "Hot & cool fan (Climate)",
     "冷暖风扇（Climate）",
