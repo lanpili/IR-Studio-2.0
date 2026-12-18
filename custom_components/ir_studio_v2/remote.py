@@ -20,6 +20,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class StudioRemote(MappedPower, RemoteEntity):
     """Resolve named actions inside this device and send them to one blaster."""
 
+    @property
+    def assumed_state(self):
+        return not (self.mapping("on") and self.mapping("off"))
+
     async def async_send_command(self, command, **kwargs):
         route = self.studio.route(self.device_key)
         async with self.lock:

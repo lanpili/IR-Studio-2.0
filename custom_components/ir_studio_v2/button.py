@@ -55,4 +55,8 @@ class StudioButton(VirtualDevice, ButtonEntity):
                 ),
                 None,
             )
-            await self.send_action(action)
+            power = self.studio.power_entities.get(self.device_key)
+            if power and action in ("on", "off"):
+                await power.press_power(action, self._context)
+            else:
+                await self.send_action(action)

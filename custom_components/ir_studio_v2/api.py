@@ -887,6 +887,9 @@ async def virtual_action(studio, data, context):
         if not entity:
             raise ValueError("device_unavailable")
         return await entity.press(data["action"], context)
+    power = studio.power_entities.get(data["id"])
+    if power and data["action"] in ("on", "off") and power.mapping(data["action"]):
+        return await power.press_power(data["action"], context)
     command = action_commands(studio.library.data, record).get(name_key(data["action"]))
     return await send_saved(
         studio, {"device": record["device"], "command": command}, context

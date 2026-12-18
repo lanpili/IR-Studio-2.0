@@ -1,5 +1,11 @@
 # 测试记录
 
+## Beta.10
+
+- 隔离 HA Core 2026.12.0、Mosquitto 和 Chromium。运行 core_smoke、beta3_smoke 做回归，随后在最终状态读取修复上运行 switch_smoke。原生实体行只有一个滑块，点击 12 秒后仍开启，遥控卡关闭、可选按钮开启、网络离线拒发及恢复均通过。
+- 重启测试 HA 后以 CHECK_RESTORE=1 复测通过。homekit_smoke 设置 IR_SWITCH 指向测试开关，通过 aiohomekit 配对、开关写入、MQTT 核对及 HA 与 HAP 回读。
+- 未使用实体红外硬件、苹果家庭 App 或生产 HA。
+
 ## Beta.9
 
 在独立 HA Core 2026.12.0、Chromium、Mosquitto 及 aiohomekit 环境按 Beta.8 步骤复跑 thermal_smoke.py 和 homekit_smoke.py。前者先验证默认 fan_only，随后从面板编辑同一设备，启用增强选项并重新校准。验证实体 ID 保持不变，模式为 off、cool、heat、auto，重复请求 auto 不重复发码。

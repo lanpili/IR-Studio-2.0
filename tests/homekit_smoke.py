@@ -37,7 +37,7 @@ async def run():
         endpoint = BASE + "/api/config/config_entries/flow"
         async with session.post(endpoint, json={"handler": "homekit"}) as response:
             flow = await response.json()
-        for data in ({"include_domains": ["climate", "cover"]}, {}):
+        for data in ({"include_domains": ["climate", "cover", "switch"]}, {}):
             async with session.post(
                 endpoint + "/" + flow["flow_id"], json=data
             ) as response:
@@ -187,6 +187,30 @@ async def run():
                     print(
                         "PASS thermal HomeKit temperature, speed, swing, auto and power"
                     )
+                if switch := os.environ.get("IR_SWITCH"):
+                    aid = accessories[switch]
+                    power = next(
+                        c
+                        for svc in items[aid]
+                        for c in svc["characteristics"]
+                        if service_type(c) == "25"
+                    )
+                    assert power["value"]
+                    addr = (aid, power["iid"])
+                    for on in (False, True):
+                        assert not await pairing.put_characteristics([(*addr, on)])
+                        await api.packet(f"{NATIVE}/shared-name/set", "ir_emitter")
+                        await asyncio.sleep(1)
+                        async with session.get(
+                            BASE + "/api/states/" + switch
+                        ) as response:
+                            assert (await response.json())["state"] == (
+                                "on" if on else "off"
+                            )
+                        assert (await pairing.get_characteristics([addr]))[addr][
+                            "value"
+                        ] == on
+                    print("PASS HomeKit switch write, MQTT and readback")
                 await pairing.close()
                 print(
                     "PASS HomeKit pairing, native climate and curtain HAP writes reach MQTT"

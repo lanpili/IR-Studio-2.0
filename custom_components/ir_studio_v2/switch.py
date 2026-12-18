@@ -14,3 +14,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class StudioSwitch(MappedPower, SwitchEntity):
     """An optimistic IR switch."""
+
+    # Use HA's single toggle while retaining the last successfully sent state.
+    _attr_assumed_state = False
+    _attr_is_on = False

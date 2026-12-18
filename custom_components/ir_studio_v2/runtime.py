@@ -105,6 +105,7 @@ class Studio:
         self.by_topic = {}
         self.platforms = {}
         self.thermal = {}
+        self.power_entities = {}
         self.routes = {}
         self.last_send = {}
         self.connected = False
