@@ -2,7 +2,7 @@
 
 DOMAIN = "ir_studio_v2"
 NAME = "IR Studio 2.0"
-VERSION = "2.0.0-beta.10"
+VERSION = "2.0.0"
 PLATFORMS = (
     "infrared",
     "climate",

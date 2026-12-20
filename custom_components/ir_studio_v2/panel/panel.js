@@ -1,4 +1,4 @@
-import { local, guess } from "./remote.js?v=2.0.0-beta.10";
+import { local, guess } from "./remote.js?v=2.0.0";
 import { translate } from "./i18n.js";
 
 const domain = "ir_studio_v2";
